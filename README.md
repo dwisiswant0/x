@@ -9,6 +9,7 @@ A collection of Go hacks maintained by [**@dwisiswant0**](https://github.com/dwi
 	- [exp/file](exp/file): an `os.File`-compatible API that prefers memory-mapped. [[docs](https://go.dw1.io/x/exp/file?godoc=1)]
 	- [exp/gctuner](exp/gctuner): a lightweight GC tuning helper based on a heap. [[docs](https://go.dw1.io/x/exp/gctuner?godoc=1)]
 	- [exp/sandboxec](exp/sandboxec): wraps os/exec with process-wide sandbox policy enforcement. [[docs](https://go.dw1.io/x/exp/sandboxec?godoc=1)]
+	- [exp/slotmap](exp/slotmap): a generational slot map, an index-based object pool. [[docs](https://go.dw1.io/x/exp/slotmap?godoc=1)]
 - [hash/wyhash](hash/wyhash): a Go implementation of the wyhash non-cryptographic. [[docs](https://go.dw1.io/x/hash/wyhash?godoc=1)]
 - [json](json): fast JSON encoding and decoding functionality. [[docs](https://go.dw1.io/x/json?godoc=1)]
 - [net/http/cache](net/http/cache): an RFC 9111 HTTP cache as an `http.RoundTripper`. [[docs](https://go.dw1.io/x/net/http/cache?godoc=1)]
