@@ -1,0 +1,159 @@
+
+===== sandbox =====
+workspace repo HEAD: e144bc0a713cfebd44f1bde6461cd46256c71c7f (master)
+
+===== lscpu =====
+Architecture:                            x86_64
+CPU op-mode(s):                          32-bit, 64-bit
+Address sizes:                           48 bits physical, 48 bits virtual
+Byte Order:                              Little Endian
+CPU(s):                                  2
+On-line CPU(s) list:                     0,1
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 7763 64-Core Processor
+CPU family:                              25
+Model:                                   1
+Thread(s) per core:                      2
+Core(s) per socket:                      1
+Socket(s):                               1
+Stepping:                                1
+BogoMIPS:                                4890.86
+Flags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc rep_good nopl tsc_reliable nonstop_tsc cpuid extd_apicid aperfmperf tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand hypervisor lahf_lm cmp_legacy svm cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw topoext vmmcall fsgsbase bmi1 avx2 smep bmi2 erms invpcid rdseed adx smap clflushopt clwb sha_ni xsaveopt xsavec xgetbv1 xsaves user_shstk clzero xsaveerptr rdpru arat npt nrip_save tsc_scale vmcb_clean flushbyasid decodeassists pausefilter pfthreshold v_vmsave_vmload umip vaes vpclmulqdq rdpid fsrm
+Virtualization:                          AMD-V
+Hypervisor vendor:                       Microsoft
+Virtualization type:                     full
+L1d cache:                               32 KiB (1 instance)
+L1i cache:                               32 KiB (1 instance)
+L2 cache:                                512 KiB (1 instance)
+L3 cache:                                32 MiB (1 instance)
+NUMA node(s):                            1
+NUMA node0 CPU(s):                       0,1
+Vulnerability Gather data sampling:      Not affected
+Vulnerability Indirect target selection: Not affected
+Vulnerability Itlb multihit:             Not affected
+Vulnerability L1tf:                      Not affected
+Vulnerability Mds:                       Not affected
+Vulnerability Meltdown:                  Not affected
+Vulnerability Mmio stale data:           Not affected
+Vulnerability Reg file data sampling:    Not affected
+Vulnerability Retbleed:                  Not affected
+Vulnerability Spec rstack overflow:      Vulnerable: Safe RET, no microcode
+Vulnerability Spec store bypass:         Vulnerable
+Vulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization
+Vulnerability Spectre v2:                Mitigation; Retpolines; STIBP disabled; RSB filling; PBRSB-eIBRS Not affected; BHI Not affected
+Vulnerability Srbds:                     Not affected
+Vulnerability Tsa:                       Vulnerable: Clear CPU buffers attempted, no microcode
+Vulnerability Tsx async abort:           Not affected
+Vulnerability Vmscape:                   Not affected
+
+===== toolchain =====
+gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+cmake version 3.28.3
+Python 3.14.2
+OpenSSL 3.5.8 25 Aug 2026 (Library: OpenSSL 3.5.8 25 Aug 2026)
+Linux 6.8.0-1070-azure x86_64
+
+===== libfaest checkout =====
+https://github.com/jedisct1/libfaest
+2bb864ca7e60be832a1958c8c52a2c227cd4cd22
+?? src/test/trace.c
+f3fdf19000be836e46c75744b3c10498535888bde0b75589eb7c0864588bea94  src/test/trace.c
+2781625ed66f2678c335f9a5f974fe96fe652109fea9857fe3276d6997de5618  src/test/test.c
+a320a78a8de872d1621297f0d6999ffed13fe4d8d9d1d95a3063db55095670a9  src/test/vectors.h
+
+===== upstream tests: cmake configure and build (Release, -DFAEST_BUILD_TESTS=ON) =====
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Configuring done (0.2s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/build2
+[ 95%] Built target faest
+[100%] Linking C executable faest-test
+[100%] Built target faest-test
+
+===== upstream tests: run faest-test =====
+default implementation: vaes_avx2
+signature vectors, vaes_avx2
+signature vectors, aesni
+signature vectors, soft (fast sets)
+known answers, vaes_avx2
+public API
+all tests passed
+faest-test exit=0
+
+===== upstream tests: ctest =====
+    Start 1: faest-test
+1/1 Test #1: faest-test .......................   Passed    1.52 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   1.53 sec
+
+===== build trace.c: gcc -std=c99 -O2 -Wall -Wextra -Isrc/include src/common/*.c src/faest/*.c src/test/trace.c =====
+gcc exit=0
+warnings total: 4
+warnings mentioning trace.c: 0
+warning sources (all in upstream files):
+  src/faest/fast/qs.h:527:19: warning: comparison of unsigned expression in ‘< 0’ is always false [-Wtype-limits]
+  src/faest/fast/qs.h:527:19: warning: comparison of unsigned expression in ‘< 0’ is always false [-Wtype-limits]
+  src/faest/soft.c:148:5: warning: ‘sd’ may be used uninitialized [-Wmaybe-uninitialized]
+  /usr/include/x86_64-linux-gnu/bits/string_fortified.h:29:10: warning: ‘__builtin___memcpy_chk’ forming offset [32, 4294967271] is out of the bounds [0, 32] of object ‘in’ with type ‘uint8_t[32]’ {aka ‘unsigned char[32]’} [-Warray-bounds=]
+
+===== run, default implementation =====
+exit=0
+trace: default implementation: vaes_avx2
+trace: FAEST-128s
+trace: FAEST-128f
+trace: FAEST-192s
+trace: FAEST-192f
+trace: FAEST-256s
+trace: FAEST-256f
+trace: FAEST-EM-128s
+trace: FAEST-EM-128f
+trace: FAEST-EM-192s
+trace: FAEST-EM-192f
+trace: FAEST-EM-256s
+trace: FAEST-EM-256f
+trace: all self-checks passed
+
+===== run, FAEST_IMPLEMENTATION=soft =====
+exit=0
+trace: default implementation: soft
+trace: FAEST-128s
+trace: FAEST-128f
+trace: FAEST-192s
+trace: FAEST-192f
+trace: FAEST-256s
+trace: FAEST-256f
+trace: FAEST-EM-128s
+trace: FAEST-EM-128f
+trace: FAEST-EM-192s
+trace: FAEST-EM-192f
+trace: FAEST-EM-256s
+trace: FAEST-EM-256f
+trace: all self-checks passed
+
+===== diff default vs soft =====
+IDENTICAL
+f13f388e33877d3b0b049e0546c6e171a74916ba59592736e98b0e2caf317a2f  default.json
+f13f388e33877d3b0b049e0546c6e171a74916ba59592736e98b0e2caf317a2f  soft.json
+105275 default.json
+105275 soft.json
+210550 total
+
+===== run again, default implementation: determinism =====
+IDENTICAL
+
+===== JSON and independent cross-checks (python3 + openssl + hashlib SHAKE256) =====
+errors: 0
+exit=0
+
+===== mutation tests: each mutant of trace.c must fail its self-check =====
+mutant A_flip_d_in_trace: exit=1 : FAEST-128s: traced signature differs from faest_generic_sign (vaes_avx2)
+mutant B_flip_msg_bit: exit=1 : FAEST-128s: signature SHA-256 differs from vectors.h
+mutant C_flip_rho_bit: exit=1 : FAEST-128s: signature SHA-256 differs from vectors.h
+mutant D_tamper_before_verify: exit=1 : FAEST-128s: traced verification rejects the signature
+mutant E_no_negative_tamper: exit=1 : FAEST-128s: traced verification accepts a modified signature
+mutant F_wrong_fips: exit=1 : rijndael nk=4 nb=4 differs from FIPS 197
+mutant G_wrong_prefix_len: exit=1 : prg lambda=128: a short output is not a prefix of the long one
+?? src/test/trace.c
