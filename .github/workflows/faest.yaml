@@ -1,0 +1,114 @@
+name: faest
+
+on:
+  push:
+    branches: ["master"]
+    paths:
+      - 'crypto/faest/**'
+      - '.github/workflows/faest.yaml'
+  pull_request:
+    paths:
+      - 'crypto/faest/**'
+      - '.github/workflows/faest.yaml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# tests.yaml runs the module on three operating systems, with the default
+# build. These jobs cover what it doesn't: the purego build, the big-endian
+# target, the constant-time check and the generated tables.
+jobs:
+  test-purego:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crypto/faest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: crypto/faest/go.mod
+          cache: false
+      - run: go test -short -tags purego ./...
+
+  test-race:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crypto/faest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: crypto/faest/go.mod
+          cache: false
+      - run: go test -short -race ./...
+
+  # s390x is big-endian, so this job runs the golden vectors on the byte order
+  # that the other jobs never see. The test binary is built on the host and
+  # runs under qemu-user through binfmt_misc.
+  test-s390x:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: crypto/faest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: crypto/faest/go.mod
+          cache: false
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: s390x
+      - run: go test -short -timeout 20m ./...
+        env:
+          GOARCH: s390x
+
+  # ctcheck lives in the _asm module, which tests.yaml skips, so this job also
+  # tests and vets it.
+  ctcheck:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crypto/faest/_asm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: crypto/faest/go.mod
+          cache: false
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go run ./ctcheck
+
+  # Regenerate the embedded tables from libfaest at the commit that NOTICE
+  # names, and fail if they differ from the committed files.
+  tables:
+    runs-on: ubuntu-latest
+    env:
+      LIBFAEST_SHA: 2bb864ca7e60be832a1958c8c52a2c227cd4cd22
+    defaults:
+      run:
+        working-directory: crypto/faest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: crypto/faest/go.mod
+          cache: false
+      - name: Fetch libfaest
+        working-directory: ${{ runner.temp }}
+        run: |
+          git init libfaest
+          git -C libfaest fetch --depth 1 https://github.com/jedisct1/libfaest "$LIBFAEST_SHA"
+          git -C libfaest checkout --detach FETCH_HEAD
+      - name: Regenerate the tables
+        working-directory: crypto/faest/_asm
+        run: go run ./tables -src "$RUNNER_TEMP/libfaest" -out ..
+      - name: Check that the committed tables are current
+        run: |
+          git diff --exit-code -- .
+          test -z "$(git ls-files --others --exclude-standard -- .)"

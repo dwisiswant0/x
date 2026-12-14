@@ -9,6 +9,10 @@
  * "vectors.h" resolve. Prints one JSON document on stdout; stdout is valid
  * only if the exit status is 0. Diagnostics go to stderr. See README.md.
  *
+ * With "--full FILE" it also writes FILE: the full bytes of the intermediates
+ * that stdout lists only as SHA-256 digests, for FAEST-128f and FAEST-EM-128f.
+ * Stdout is the same with or without the option.
+ *
  * Every value is produced by calling libfaest. The signature trace calls the
  * vtable of faest_soft_implementation step by step, in the order of
  * faest_generic_sign and faest_generic_verify (src/faest/sign.c at the pinned
@@ -274,14 +278,56 @@ fld_hex(const char *key, const uint8_t *b, size_t n)
     putchar('"');
 }
 
-/* SHA-256 of b[0..n), for values too large to list. */
+/* ---- full values for --full ---- */
+
+/* A copy of one value, and the digest that stdout lists for it. */
+typedef struct blob {
+    uint8_t *p;
+    size_t   n;
+    uint8_t  sha[32];
+} blob;
+
+typedef struct full_set {
+    const char *name;
+    blob        c, u, v, witness, d, decom, signature, q, q_after_d;
+} full_set;
+
+/* The two sets --full records. */
+static const char *const full_names[2] = { "FAEST-128f", "FAEST-EM-128f" };
+static full_set          g_full[2];
+static unsigned          g_nfull;
+static int               g_want_full;
+/* The set being traced, or NULL when its values aren't recorded. */
+static full_set *g_cap;
+
+#define CAP(field) (g_cap != NULL ? &g_cap->field : NULL)
+
 static void
-fld_sha(const char *key, const uint8_t *b, size_t n)
+blob_keep(blob *k, const uint8_t *b, size_t n)
+{
+    if (k == NULL) {
+        return;
+    }
+    if ((k->p = malloc(n)) == NULL) {
+        FAIL("out of memory");
+    }
+    memcpy(k->p, b, n);
+    k->n = n;
+}
+
+/* SHA-256 of b[0..n), for values too large to list. If k is not NULL, also keep a
+ * copy of the value, with the digest printed, for --full. */
+static void
+fld_sha(const char *key, const uint8_t *b, size_t n, blob *k)
 {
     uint8_t d[32];
 
     sha256_of(d, b, n);
     fld_hex(key, d, 32);
+    if (k != NULL) {
+        blob_keep(k, b, n);
+        memcpy(k->sha, d, 32);
+    }
 }
 
 /* Rows of lb bytes, concatenated. */
@@ -421,6 +467,85 @@ work_alloc(const faest_implementation *impl, const faest_params *p, size_t own, 
     return b + ((64 - ((uintptr_t) b & 63)) & 63);
 }
 
+static void
+blob_check(const char *set, const char *what, const blob *k, size_t want_len)
+{
+    uint8_t d[32];
+
+    if (k->p == NULL || k->n != want_len) {
+        FAIL("%s: --full %s: %zu bytes, want %zu", set, what, k->n, want_len);
+    }
+    sha256_of(d, k->p, k->n);
+    if (memcmp(d, k->sha, 32) != 0) {
+        FAIL("%s: --full %s: SHA-256 differs from the digest in the main output", set, what);
+    }
+}
+
+/* Every full value must hash to the digest that stdout lists for it. */
+static void
+full_check(const full_set *f)
+{
+    const faest_params *p  = params_by_name(f->name);
+    const size_t        lb = p->lambda_bytes;
+
+    blob_check(f->name, "c", &f->c, (size_t) (p->tau - 1) * p->ell_bytes);
+    blob_check(f->name, "u", &f->u, p->ell_bytes);
+    blob_check(f->name, "v", &f->v, (size_t) p->ell * lb);
+    blob_check(f->name, "witness", &f->witness, p->ell_bytes);
+    blob_check(f->name, "d", &f->d, p->ell_bytes);
+    blob_check(f->name, "decom", &f->decom, p->opening_length);
+    blob_check(f->name, "signature", &f->signature, p->sig_length);
+    blob_check(f->name, "q", &f->q, (size_t) p->ell * lb);
+    blob_check(f->name, "q_after_d", &f->q_after_d, (size_t) p->ell * lb);
+}
+
+static void
+full_hex(FILE *out, const char *key, const blob *k, const char *tail)
+{
+    size_t i;
+
+    fprintf(out, "\"%s\":\"", key);
+    for (i = 0; i < k->n; i++) {
+        fprintf(out, "%02x", k->p[i]);
+    }
+    fprintf(out, "\"%s", tail);
+}
+
+/* One JSON document: {"libfaest": sha, "sets": [{name, c, ..., verify: {q, q_after_d}}]}. */
+static void
+full_write(const char *path)
+{
+    FILE    *out;
+    unsigned i;
+
+    if (g_nfull != 2) {
+        FAIL("--full: recorded %u sets, want 2", g_nfull);
+    }
+    if ((out = fopen(path, "wb")) == NULL) {
+        FAIL("--full: cannot create %s", path);
+    }
+    fprintf(out, "{\"libfaest\":\"%s\",\"sets\":[", LIBFAEST_SHA);
+    for (i = 0; i < 2; i++) {
+        const full_set *f = &g_full[i];
+
+        fprintf(out, "%s{\"name\":\"%s\",", i == 0 ? "" : ",", f->name);
+        full_hex(out, "c", &f->c, ",");
+        full_hex(out, "u", &f->u, ",");
+        full_hex(out, "v", &f->v, ",");
+        full_hex(out, "witness", &f->witness, ",");
+        full_hex(out, "d", &f->d, ",");
+        full_hex(out, "decom", &f->decom, ",");
+        full_hex(out, "signature", &f->signature, ",");
+        fprintf(out, "\"verify\":{");
+        full_hex(out, "q", &f->q, ",");
+        full_hex(out, "q_after_d", &f->q_after_d, "}}");
+    }
+    fprintf(out, "]}\n");
+    if (fclose(out) != 0) {
+        FAIL("--full: cannot write %s", path);
+    }
+}
+
 /* ---- signature trace ---- */
 
 static void
@@ -493,7 +618,7 @@ trace_sign(const faest_params *p, uint8_t *sig, const uint8_t *sk, const uint8_t
     impl->commit(p, root, iv, c, c_mult, &wk->com, bwork);
     fld_hex("hcom", wk->com.hcom, 2 * lb);
     memcpy(g_hcom, wk->com.hcom, 2 * lb);
-    fld_sha("c_sha256", c, c_len);
+    fld_sha("c_sha256", c, c_len, CAP(c));
     fld_hex("c_mult", c_mult, c_mult_len);
 
     hash_chall_1(p, chall_1, mu, wk->com.hcom, sig);
@@ -502,19 +627,19 @@ trace_sign(const faest_params *p, uint8_t *sig, const uint8_t *sk, const uint8_t
     impl->vole_hash(p, chall_1, wk->com.u, NULL, wk->com.u_bar, u_tilde);
     impl->vole_hash(p, chall_1, NULL, wk->com.v, wk->com.v_bar, v_tilde);
     memcpy(g_v_tilde, v_tilde, 4 * lb);
-    fld_sha("u_sha256", wk->com.u, p->ell_bytes);
-    fld_sha("v_sha256", wk->com.v, (size_t) p->ell * lb);
+    fld_sha("u_sha256", wk->com.u, p->ell_bytes, CAP(u));
+    fld_sha("v_sha256", wk->com.v, (size_t) p->ell * lb, CAP(v));
     fld_rows("u_bar", wk->com.u_bar, FAEST_N_MASK, lb);
     fld_rows("v_bar", wk->com.v_bar, FAEST_N_MASK, lb);
 
     impl->extend_witness(p, key, sk, wk->witness);
-    fld_sha("witness_sha256", wk->witness, p->ell_bytes);
+    fld_sha("witness_sha256", wk->witness, p->ell_bytes, CAP(witness));
     fld_hex("u_tilde", u_tilde, 4 * lb);
     fld_hex("v_tilde", v_tilde, 4 * lb);
     for (i = 0; i < p->ell_bytes; i++) {
         d[i] = wk->witness[i] ^ wk->com.u[i];
     }
-    fld_sha("d_sha256", d, p->ell_bytes);
+    fld_sha("d_sha256", d, p->ell_bytes, CAP(d));
     hash_chall_2(p, chall_2, chall_1, v_tilde, sig);
     memcpy(g_chall_2, chall_2, 3 * lb + 8);
     fld_hex("chall_2", chall_2, 3 * lb + 8);
@@ -543,7 +668,7 @@ trace_sign(const faest_params *p, uint8_t *sig, const uint8_t *sk, const uint8_t
     faest_decode_challenge(p, chall_3, hidden);
     faest_generic_open(p, impl, root, iv, wk->com.leaf_hash_key, hidden, sig + p->off_decom);
     store32_le(sig + p->off_ctr, ctr);
-    fld_sha("decom_sha256", sig + p->off_decom, p->opening_length);
+    fld_sha("decom_sha256", sig + p->off_decom, p->opening_length, CAP(decom));
 
     faest_memzero(root, sizeof root);
     faest_memzero(mem, ROUND64(own) + impl->secret_work_bytes(p));
@@ -615,12 +740,14 @@ trace_verify(const faest_params *p, const uint8_t *sig, const uint8_t *pk, const
     memcpy(vt->q_bar, rec->q_bar, sizeof vt->q_bar);
     memcpy(vt->chall_2, chall_2, 3 * lb + 8);
     sha256_of(vt->q_sha, rec->q, (size_t) p->ell * lb);
+    blob_keep(CAP(q), rec->q, (size_t) p->ell * lb);
     if (memcmp(rec->hcom, g_hcom, 2 * lb) != 0) {
         FAIL("%s: reconstructed hcom differs from the signer's", p->name);
     }
 
     impl->verify(p, d, rec, pk, pk + p->owf_input_length, chall_2, a_tilde, a0, mem + ROUND64(own));
     sha256_of(vt->q_after_d_sha, rec->q, (size_t) p->ell * lb);
+    blob_keep(CAP(q_after_d), rec->q, (size_t) p->ell * lb);
     memcpy(vt->a0, a0, lb);
     faest_hash(p->lambda, FAEST_H2_3, expected, lb, chall_2, 3 * lb + 8, a0, lb, a_tilde,
                (size_t) (FAEST_D_ZK - 1) * lb, sig + p->off_ctr, 4, NULL, 0);
@@ -673,6 +800,19 @@ signature_vectors(void)
             FAIL("%s: pk from sk differs from vectors.h", p->name);
         }
 
+        g_cap = NULL;
+        if (g_want_full) {
+            unsigned f;
+
+            for (f = 0; f < 2; f++) {
+                if (strcmp(p->name, full_names[f]) == 0) {
+                    g_cap       = &g_full[f];
+                    g_cap->name = full_names[f];
+                    g_nfull++;
+                }
+            }
+        }
+
         sep();
         obj_open();
         fld_str("name", p->name);
@@ -681,7 +821,7 @@ signature_vectors(void)
         fld_hex("msg", msg, mlen);
         fld_hex("rho", rho, rho_len);
         trace_sign(p, sig, sk, pk, msg, mlen, rho, rho_len);
-        fld_sha("signature_sha256", sig, p->sig_length);
+        fld_sha("signature_sha256", sig, p->sig_length, CAP(signature));
 
         /* The trace must equal the real faest_generic_sign, byte for byte. */
         {
@@ -717,6 +857,14 @@ signature_vectors(void)
         }
         if (memcmp(vt.chall_2, g_chall_2, 3 * p->lambda_bytes + 8) != 0) {
             FAIL("%s: verifier's chall_2 differs from the signer's", p->name);
+        }
+
+        if (g_cap != NULL) {
+            /* These are the digests that stdout lists below. */
+            memcpy(g_cap->q.sha, vt.q_sha, 32);
+            memcpy(g_cap->q_after_d.sha, vt.q_after_d_sha, 32);
+            full_check(g_cap);
+            g_cap = NULL;
         }
 
         /* A flipped bit must be rejected by both, so that acceptance means something. */
@@ -1005,8 +1153,17 @@ rijndael_vectors(void)
 }
 
 int
-main(void)
+main(int argc, char **argv)
 {
+    const char *full_path = NULL;
+
+    if (argc == 3 && strcmp(argv[1], "--full") == 0) {
+        full_path   = argv[2];
+        g_want_full = 1;
+    } else if (argc != 1) {
+        fprintf(stderr, "usage: trace [--full FILE]\n");
+        return 2;
+    }
     fprintf(stderr, "trace: default implementation: %s\n", faest_current_implementation->name);
     obj_open();
     fld_str("libfaest", LIBFAEST_SHA);
@@ -1018,6 +1175,9 @@ main(void)
     rijndael_vectors();
     obj_close();
     putchar('\n');
+    if (full_path != NULL) {
+        full_write(full_path);
+    }
     fprintf(stderr, "trace: all self-checks passed\n");
     return 0;
 }

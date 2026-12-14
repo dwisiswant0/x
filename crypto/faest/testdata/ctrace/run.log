@@ -157,3 +157,93 @@ mutant E_no_negative_tamper: exit=1 : FAEST-128s: traced verification accepts a 
 mutant F_wrong_fips: exit=1 : rijndael nk=4 nb=4 differs from FIPS 197
 mutant G_wrong_prefix_len: exit=1 : prg lambda=128: a short output is not a prefix of the long one
 ?? src/test/trace.c
+
+
+############################################################
+# --full mode (libfaest-full.json); runspace sandbox, repo dwisiswant0/x
+# master e144bc0a713cfebd44f1bde6461cd46256c71c7f, libfaest 2bb864ca7e60be832a1958c8c52a2c227cd4cd22
+# The section above is the run that produced libfaest-vectors.json.
+############################################################
+
+===== sandbox =====
+e144bc0a713cfebd44f1bde6461cd46256c71c7f
+===== lscpu =====
+Architecture:                            x86_64
+CPU(s):                                  2
+Model name:                              AMD EPYC 7763 64-Core Processor
+Thread(s) per core:                      2
+===== toolchain =====
+gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+===== libfaest checkout =====
+2bb864ca7e60be832a1958c8c52a2c227cd4cd22
+b0a536499225ab86050edd7ebd8eef62990ef5f9eb65cf5d97c9bd2e970a3a9c  src/test/trace.c
+a320a78a8de872d1621297f0d6999ffed13fe4d8d9d1d95a3063db55095670a9  src/test/vectors.h
+===== build trace.c =====
+gcc exit=0
+warnings total: 4
+warnings mentioning trace.c: 0
+  src/faest/fast/qs.h:527:19: warning: comparison of unsigned expression in ‘< 0’ is always false [-Wtype-limits]
+  src/faest/fast/qs.h:527:19: warning: comparison of unsigned expression in ‘< 0’ is always false [-Wtype-limits]
+  src/faest/soft.c:148:5: warning: ‘sd’ may be used uninitialized [-Wmaybe-uninitialized]
+  /usr/include/x86_64-linux-gnu/bits/string_fortified.h:29:10: warning: ‘__builtin___memcpy_chk’ forming offset [32, 4294967271] is out of the bounds [0, 32] of object ‘in’ with type ‘uint8_t[32]’ {aka ‘unsigned char[32]’} [-Warray-bounds=]
+===== run, default mode (no option) =====
+
+real	0m6.284s
+user	0m6.235s
+sys	0m0.009s
+exit=0
+trace: FAEST-EM-256f
+trace: all self-checks passed
+default vs committed: IDENTICAL
+===== run, --full, default implementation =====
+
+real	0m6.280s
+user	0m6.234s
+sys	0m0.009s
+exit=0
+trace: default implementation: vaes_avx2
+trace: FAEST-EM-256f
+trace: all self-checks passed
+stdout with --full vs committed: IDENTICAL
+===== run, --full, FAEST_IMPLEMENTATION=soft =====
+
+real	0m12.197s
+user	0m12.143s
+sys	0m0.012s
+exit=0
+trace: default implementation: soft
+trace: FAEST-EM-256f
+trace: all self-checks passed
+full default vs soft: IDENTICAL
+stdout soft with --full vs committed: IDENTICAL
+d4cbfcc1c01634e0db26d17197083222d99f2330600f8f330f8194162685b1f0  /tmp/work/full.json
+d4cbfcc1c01634e0db26d17197083222d99f2330600f8f330f8194162685b1f0  /tmp/work/full-soft.json
+189728 /tmp/work/full.json
+===== independent check of full.json (python3, hashlib) =====
+FAEST-128f c 1920 bytes ok
+FAEST-128f u 120 bytes ok
+FAEST-128f v 15360 bytes ok
+FAEST-128f witness 120 bytes ok
+FAEST-128f d 120 bytes ok
+FAEST-128f decom 2544 bytes ok
+FAEST-128f signature 5170 bytes ok
+FAEST-128f verify.q 15360 bytes ok
+FAEST-128f verify.q_after_d 15360 bytes ok
+FAEST-EM-128f c 1280 bytes ok
+FAEST-EM-128f u 80 bytes ok
+FAEST-EM-128f v 10240 bytes ok
+FAEST-EM-128f witness 80 bytes ok
+FAEST-EM-128f d 80 bytes ok
+FAEST-EM-128f decom 2224 bytes ok
+FAEST-EM-128f signature 4170 bytes ok
+FAEST-EM-128f verify.q 10240 bytes ok
+FAEST-EM-128f verify.q_after_d 10240 bytes ok
+names ['FAEST-128f', 'FAEST-EM-128f'] errors: 0
+python exit=0
+===== mutation tests: each mutant of trace.c must fail its self-check =====
+mutant H_short_u: exit=1 : trace: self-check failed (src/test/trace.c:476): FAEST-128f: --full u: 119 bytes, want 120
+mutant I_flip_q_copy: exit=1 : trace: self-check failed (src/test/trace.c:480): FAEST-128f: --full q: SHA-256 differs from the digest in the main output
+mutant J_flip_witness_copy: exit=1 : trace: self-check failed (src/test/trace.c:480): FAEST-128f: --full witness: SHA-256 differs from the digest in the main output
+mutant K_no_set_recorded: exit=1 : trace: self-check failed (src/test/trace.c:522): --full: recorded 1 sets, want 2
+===== usage =====
+trace --bogus exit=2

@@ -25,8 +25,12 @@ var (
 // Libfaest is the upstream commit the vectors and the port come from.
 const Libfaest = "2bb864ca7e60be832a1958c8c52a2c227cd4cd22"
 
-// vectorsPath is where the golden file lives, relative to the module root.
-const vectorsPath = "testdata/ctrace/libfaest-vectors.json"
+// vectorsPath and fullPath are where the golden files live, relative to the
+// module root.
+const (
+	vectorsPath = "testdata/ctrace/libfaest-vectors.json"
+	fullPath    = "testdata/ctrace/libfaest-full.json"
+)
 
 // Hex is a byte slice that decodes from a JSON hex string.
 type Hex []byte
@@ -150,6 +154,36 @@ type Verify struct {
 	QBar          Hex `json:"q_bar"`
 }
 
+// Full is the content of libfaest-full.json: the intermediates that
+// libfaest-vectors.json lists as SHA-256 digests, in full, for two parameter
+// sets. testdata/ctrace/README.md gives the layout of each buffer.
+type Full struct {
+	Libfaest string    `json:"libfaest"`
+	Sets     []FullSet `json:"sets"`
+}
+
+// FullSet holds the full intermediates of one signature vector. Each value
+// hashes to the digest of the same name in the SignatureVector of the same Name.
+type FullSet struct {
+	Name      string     `json:"name"`
+	C         Hex        `json:"c"`
+	U         Hex        `json:"u"`
+	V         Hex        `json:"v"`
+	Witness   Hex        `json:"witness"`
+	D         Hex        `json:"d"`
+	Decom     Hex        `json:"decom"`
+	Signature Hex        `json:"signature"`
+	Verify    FullVerify `json:"verify"`
+}
+
+// FullVerify holds the verifier's q before and after it applies d.
+//
+//nolint:tagliatelle // the keys are those of libfaest-full.json
+type FullVerify struct {
+	Q       Hex `json:"q"`
+	QAfterD Hex `json:"q_after_d"`
+}
+
 // Load reads the golden vectors from moduleRoot/testdata/ctrace and calls
 // tb.Fatal if the file is missing or malformed, or if it comes from another
 // libfaest commit. From a test in internal/<pkg>, moduleRoot is "../..".
@@ -164,30 +198,55 @@ func Load(tb testing.TB, moduleRoot string) *Vectors {
 	return vectors
 }
 
-// load decodes the file at path. It rejects unknown fields so that a key added
+// LoadFull reads libfaest-full.json from moduleRoot/testdata/ctrace, with the
+// same checks as Load.
+func LoadFull(tb testing.TB, moduleRoot string) *Full {
+	tb.Helper()
+
+	full, err := loadFull(filepath.Join(moduleRoot, filepath.FromSlash(fullPath)))
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	return full
+}
+
+func load(path string) (*Vectors, error) {
+	return read(path, func(v *Vectors) string { return v.Libfaest })
+}
+
+func loadFull(path string) (*Full, error) {
+	return read(path, func(f *Full) string { return f.Libfaest })
+}
+
+// read decodes the file at path. It rejects unknown fields so that a key added
 // to the file doesn't go unchecked, and it rejects a pin mismatch so that
 // vectors from another commit don't pass as these.
-func load(path string) (*Vectors, error) {
+func read[T any](path string, pin func(*T) string) (*T, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // tests name their own golden file
 	if err != nil {
 		return nil, fmt.Errorf("faesttest: %w", err)
 	}
 
-	vectors, err := decode(bytes.NewReader(data))
+	doc, err := decode[T](bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("faesttest: %s: %w", path, err)
 	}
 
-	return vectors, nil
+	if got := pin(doc); got != Libfaest {
+		return nil, fmt.Errorf("faesttest: %s: %w: got %q, want %q", path, errPin, got, Libfaest)
+	}
+
+	return doc, nil
 }
 
-func decode(r io.Reader) (*Vectors, error) {
+func decode[T any](r io.Reader) (*T, error) {
 	dec := json.NewDecoder(r)
 	dec.DisallowUnknownFields()
 
-	var vectors Vectors
+	var doc T
 
-	err := dec.Decode(&vectors)
+	err := dec.Decode(&doc)
 	if err != nil {
 		return nil, fmt.Errorf("decode: %w", err)
 	}
@@ -198,11 +257,7 @@ func decode(r io.Reader) (*Vectors, error) {
 		return nil, errTrailing
 	}
 
-	if vectors.Libfaest != Libfaest {
-		return nil, fmt.Errorf("%w: got %q, want %q", errPin, vectors.Libfaest, Libfaest)
-	}
-
-	return &vectors, nil
+	return &doc, nil
 }
 
 // Quick reports whether a test should skip its expensive cases: under -short
