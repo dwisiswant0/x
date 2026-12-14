@@ -23,11 +23,14 @@ async function listGoModFiles(startDir) {
   async function walk(dir) {
     const entries = await fsp.readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
-      // A go.mod under testdata is a test fixture, not a module.
+      // A go.mod under testdata is a test fixture, and one under an
+      // underscore-prefixed directory is a tool the go command ignores;
+      // neither is a module.
       if (
         entry.name === ".git" ||
         entry.name === "node_modules" ||
-        entry.name === "testdata"
+        entry.name === "testdata" ||
+        entry.name.startsWith("_")
       ) {
         continue;
       }

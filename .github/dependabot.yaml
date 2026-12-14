@@ -3,8 +3,10 @@ version: 2
 updates:
   - package-ecosystem: "gomod"
     directories: ["**/*"]
-    # go.mod files under testdata are test fixtures, not modules.
-    exclude-paths: ["**/testdata/**"]
+    # go.mod files under testdata are test fixtures, and those under
+    # underscore-prefixed directories are tools the go command ignores;
+    # neither is a module.
+    exclude-paths: ["**/testdata/**", "**/_*/**"]
     schedule:
       interval: "weekly"
     target-branch: "master"

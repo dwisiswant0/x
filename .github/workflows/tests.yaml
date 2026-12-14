@@ -27,10 +27,11 @@ jobs:
         run: |
           set -euo pipefail
 
-          # The go command ignores testdata directories, so a go.mod there
-          # is a test fixture, not a module.
+          # The go command ignores testdata and underscore-prefixed
+          # directories, so a go.mod there is a test fixture or a tool, not
+          # a module.
           list_modules() {
-            find . -name 'go.mod' -type f -not -path '*/testdata/*' -exec dirname {} \; | sed 's|^\./||' | sort -r
+            find . -name 'go.mod' -type f -not -path '*/testdata/*' -not -path '*/_*' -exec dirname {} \; | sed 's|^\./||' | sort -r
           }
 
           if [ "${{ github.event_name }}" = "pull_request" ]; then
