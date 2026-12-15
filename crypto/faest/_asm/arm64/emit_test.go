@@ -160,6 +160,7 @@ func TestUnitsUseTheirTiersPredicate(t *testing.T) {
 		"internal/gf/gf_arm64.s":         cpu.NEONAES(),
 		"internal/linalg/linalg_arm64.s": cpu.NEONAES(),
 		"internal/core/qs_arm64.s":       cpu.NEONAES(),
+		"internal/keccak/keccak_arm64.s": cpu.NEONSHA3(),
 	}
 
 	for _, file := range units {

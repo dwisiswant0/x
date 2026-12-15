@@ -347,7 +347,7 @@ var kernelSlots = []kslot{
 	{
 		name: "absorb",
 		shapes: func() []kshape {
-			out := make([]kshape, 0, 12)
+			out := make([]kshape, 0, 14)
 
 			for _, rate := range []int{168, 136} {
 				for _, count := range []int{1, 5, 33} {
@@ -358,6 +358,14 @@ var kernelSlots = []kslot{
 						})
 					}
 				}
+			}
+
+			// The smallest and the largest rate: the first and the last exit
+			// of the 24-lane chain of the neon_sha3 kernel, with an odd count.
+			for _, rate := range []int{8, 192} {
+				out = append(out, kshape{
+					name: fmt.Sprintf("r%d/n3/b2", rate), rate: rate, count: 3, nblocks: 2, pad: 96,
+				})
 			}
 
 			return out
@@ -845,6 +853,58 @@ func TestKernelsScratchIgnored(t *testing.T) {
 					t.Errorf("%s: the output depends on the scratch content (byte %d)", tbl.name, firstDiff(first, second))
 				}
 			}
+		})
+	}
+}
+
+// TestKeccakSlotsWithNothingToDo calls absorb with no states and with no
+// blocks, and permute with no states, on every table. None of them may touch a
+// state. The empty slice has capacity behind it, with states that hold a
+// pattern, so a kernel that runs one group or one block anyway changes
+// one of them, where a guard in the wrapper would have returned.
+func TestKeccakSlotsWithNothingToDo(t *testing.T) {
+	t.Parallel()
+
+	const (
+		rate    = 168
+		states  = 4
+		scratch = 1 << 14
+	)
+
+	for _, tbl := range slices.Concat(candidateTables(), []table{{"generic/sign", genericSign}}) {
+		t.Run(tbl.name, func(t *testing.T) {
+			t.Parallel()
+
+			backing := make([][25]uint64, states)
+			for i := range backing {
+				for w := range backing[i] {
+					backing[i][w] = uint64(25*i+w+1) * 0x0101010101010101
+				}
+			}
+
+			want := slices.Clone(backing)
+			data := make([]byte, 2*states*rate)
+			scr := make([]byte, scratch)
+
+			unchanged := func(what string) {
+				t.Helper()
+
+				if !slices.Equal(backing, want) {
+					t.Errorf("%s changed a state", what)
+				}
+			}
+
+			tbl.k.absorb(rate, backing[:0], data, rate, 1, scr)
+			unchanged("absorb with no states")
+
+			tbl.k.absorb(rate, backing[:2], data, rate, 0, scr)
+			unchanged("absorb with no blocks")
+
+			tbl.k.absorb(rate, backing[:2], data, rate, -1, scr)
+			unchanged("absorb with a negative number of blocks")
+
+			tbl.k.permute(backing[:0], scr)
+			unchanged("permute with no states")
 		})
 	}
 }

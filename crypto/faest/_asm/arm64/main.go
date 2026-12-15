@@ -1,8 +1,9 @@
 // Command arm64 generates the assembly of the arm64 tiers: the kernels of
-// internal/aes, gf, linalg and core for neon_aes. The text of every kernel
-// comes from plain Go functions that write instructions through an emitter,
-// which refuses a conditional branch without a reason, an instruction outside
-// the instruction sets of the tier's CPU predicate, and a reserved register.
+// internal/aes, gf, linalg and core for neon_aes, and internal/keccak for
+// neon_sha3. The text of every kernel comes from plain Go functions that
+// write instructions through an emitter, which refuses a conditional branch
+// without a reason, an instruction outside the instruction sets of the tier's
+// CPU predicate, and a reserved register.
 //
 // Run it from this directory:
 //
@@ -37,6 +38,7 @@ var units = []unit{
 	{"internal/gf/gf_arm64.s", false, cpu.NEONAES().ISAs(), genGF},
 	{"internal/linalg/linalg_arm64.s", false, cpu.NEONAES().ISAs(), genLinalg},
 	{"internal/core/qs_arm64.s", true, cpu.NEONAES().ISAs(), genQS},
+	{"internal/keccak/keccak_arm64.s", false, cpu.NEONSHA3().ISAs(), genKeccak},
 }
 
 func main() {
