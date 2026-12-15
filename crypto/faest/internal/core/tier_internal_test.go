@@ -95,9 +95,8 @@ func tierNames() []string {
 // and wants the generic tier. A tier that has the feature switched off by the
 // environment mustn't be picked, even though the hardware has it.
 //
-// It is for the amd64 and arm64 builds with assembly. Until a tier is
-// registered, Default is generic whatever the environment says, so the test
-// passes without proving anything yet.
+// It is for the amd64 and arm64 builds with assembly, where the aesni and
+// neon_aes tiers are registered.
 func TestDefaultTierGODEBUG(t *testing.T) {
 	t.Parallel()
 

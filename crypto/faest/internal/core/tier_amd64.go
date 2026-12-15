@@ -13,7 +13,8 @@ import (
 
 // aesniKernels is the one table of the aesni tier. The tier has no
 // variable-time kernel (ops.h:268-284), so signing and verifying share it.
-// Every slot that isn't ported yet is the generic one.
+// voleFinish stays generic, because voleRows keeps the generic accumulator
+// layout.
 //
 //nolint:gochecknoglobals // the tier tables are read-only values, as upstream's vtables are
 var aesniKernels = &kernels{
