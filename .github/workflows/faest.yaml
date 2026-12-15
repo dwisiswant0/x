@@ -101,7 +101,7 @@ jobs:
           cache: false
       - run: go test -run '^TestDefaultTier$' ./internal/core
         env:
-          FAEST_WANT_DEFAULT: generic
+          FAEST_WANT_DEFAULT: aesni
 
   # vet checks each architecture on its own, so that asmdecl sees the assembly
   # of the amd64 and arm64 tiers, and then the purego build.

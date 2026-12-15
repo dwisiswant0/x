@@ -2,8 +2,45 @@
 
 package core
 
+import (
+	"go.dw1.io/x/crypto/faest/internal/aes"    //nolint:depguard // depguard has no allowlist without a config
+	"go.dw1.io/x/crypto/faest/internal/cpu"    //nolint:depguard // depguard has no allowlist without a config
+	"go.dw1.io/x/crypto/faest/internal/params" //nolint:depguard // depguard has no allowlist without a config
+)
+
+// aesniKernels is the one table of the aesni tier. The tier has no
+// variable-time kernel (ops.h:268-284), so signing and verifying share it.
+// Every slot that isn't ported yet is the generic one.
+//
+//nolint:gochecknoglobals // the tier tables are read-only values, as upstream's vtables are
+var aesniKernels = &kernels{
+	scratchNeed:   aesniScratch,
+	prgMany:       aes.PRGManyAESNI,
+	expandLevel:   aes.ExpandLevelAESNI,
+	voleRows:      aes.VoleRowsAESNI,
+	voleFinish:    voleFinishGeneric,
+	absorb:        absorbGeneric,
+	permute:       permuteGeneric,
+	leafHash:      leafHashGeneric,
+	voleHash:      voleHashGeneric,
+	lift:          genericSign.lift,
+	gateLabels:    genericSign.gateLabels,
+	qsSetup:       qsSetupGeneric,
+	qsHorner:      qsHornerGeneric,
+	qsKeySchedule: qsKeyScheduleGeneric,
+	qsRound:       qsRoundGeneric,
+}
+
+// aesniScratch is the scratch that the aesni kernels need, which is the
+// widest of their own.
+func aesniScratch(*params.Params) int {
+	return aes.ScratchAESNI
+}
+
 // archTiers lists the amd64 tiers in the order libfaest picks them
-// (faest.c:8-55). It is empty until a tier registers.
+// (faest.c:8-55). The aesni tier is libfaest's x86 && avx2 (faest.c:43-45).
 //
 //nolint:gochecknoglobals // read-only, as the tier tables are
-var archTiers []*Tier
+var archTiers = []*Tier{
+	{Name: "aesni", usable: cpu.AESNI().Usable, sign: aesniKernels, verify: aesniKernels},
+}
