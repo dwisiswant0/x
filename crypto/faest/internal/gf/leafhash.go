@@ -30,8 +30,6 @@ func LeafHash(lambda int, uhash *[96]byte, leaves, out []byte) {
 
 	loadLimbs(hashKey[:3*size], uhash[:])
 
-	poly := modulus(3 * lambda)
-
 	for ; len(out) > 0; leaves, out = leaves[4*lambdaBytes:], out[3*lambdaBytes:] {
 		var seed [4]uint64
 
@@ -41,13 +39,36 @@ func LeafHash(lambda int, uhash *[96]byte, leaves, out []byte) {
 		// of them into the low 3*size.
 		var prod [16]uint64
 
-		mulPoly(prod[:4*size], seed[:size], hashKey[:3*size])
-		reduce(prod[:4*size], 3*size, size, poly)
+		leafProduct(lambda, &prod, &seed, &hashKey)
 
 		for i := range 3 * size {
 			binary.LittleEndian.PutUint64(out[bytesPerLimb*i:],
 				prod[i]^binary.LittleEndian.Uint64(leaves[lambdaBytes+bytesPerLimb*i:]))
 		}
+	}
+}
+
+// leafProduct sets prod[:3*lambda/64] to seed*key modulo the polynomial of
+// GF(2^(3*lambda)). It panics for a lambda other than 128, 192 and 256.
+//
+//nolint:mnd // The field sizes are the definition of the supported set.
+func leafProduct(lambda int, prod *[16]uint64, seed *[4]uint64, key *[12]uint64) {
+	switch lambda {
+	case 128:
+		p := (*[8]uint64)(prod[:8])
+
+		mulPoly2x6(p, (*[2]uint64)(seed[:2]), (*[6]uint64)(key[:6]))
+		reduce384(p)
+	case 192:
+		p := (*[12]uint64)(prod[:12])
+
+		mulPoly3x9(p, (*[3]uint64)(seed[:3]), (*[9]uint64)(key[:9]))
+		reduce576(p)
+	case 256:
+		mulPoly4x12(prod, (*[4]uint64)(seed[:4]), key)
+		reduce768(prod)
+	default:
+		panic("gf: unsupported field size")
 	}
 }
 

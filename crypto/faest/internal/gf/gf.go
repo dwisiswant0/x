@@ -67,32 +67,21 @@ func (e Elem) Put(lambda int, b []byte) {
 	}
 }
 
-// modulus returns the low-order terms of the field polynomial of GF(2^bits),
-// without the x^bits term. The polynomials are those of gf.h:58-74:
+// The low-order terms of the field polynomials, without the x^bits term. The
+// polynomials are those of src/faest/gf.h:58-74:
 //
 //	128, 192: x^7 + x^2 + x + 1
 //	256:      x^10 + x^5 + x^2 + 1
 //	384:      x^12 + x^3 + x^2 + 1
 //	576:      x^13 + x^4 + x^3 + 1
 //	768:      x^19 + x^17 + x^4 + 1
-//
-// bits is public, so the switch does not leak a secret.
-//
-//nolint:mnd // The field sizes and polynomial exponents are the definition.
-func modulus(bits int) uint64 {
-	switch bits {
-	case 128, 192:
-		return 1<<7 | 1<<2 | 1<<1 | 1
-	case 256:
-		return 1<<10 | 1<<5 | 1<<2 | 1
-	case 384:
-		return 1<<12 | 1<<3 | 1<<2 | 1
-	case 576:
-		return 1<<13 | 1<<4 | 1<<3 | 1
-	default:
-		return 1<<19 | 1<<17 | 1<<4 | 1
-	}
-}
+const (
+	poly128 = 1<<7 | 1<<2 | 1<<1 | 1
+	poly256 = 1<<10 | 1<<5 | 1<<2 | 1
+	poly384 = 1<<12 | 1<<3 | 1<<2 | 1
+	poly576 = 1<<13 | 1<<4 | 1<<3 | 1
+	poly768 = 1<<19 | 1<<17 | 1<<4 | 1
+)
 
 // clmul64 returns the 128-bit carry-less product of x and y as (lo, hi). It
 // ports gf_clmul64_soft (src/faest/gf.h:45-55): one Karatsuba step over three
@@ -109,47 +98,256 @@ func clmul64(x, y uint64) (uint64, uint64) {
 	return a ^ c<<halfBits, b ^ c>>halfBits
 }
 
-// mulPoly sets out to the carry-less product of a and b, so len(out) must be
-// len(a)+len(b). It ports gf_mul_poly (src/faest/gf.h:76-93), which is
-// schoolbook multiplication over limbs.
-func mulPoly(out, a, b []uint64) {
-	clear(out)
+// mulPoly2 sets out to the carry-less product of the 2-limb polynomials lhs
+// and rhs. It ports gf_mul_poly (src/faest/gf.h:76-93), which is schoolbook
+// multiplication over limbs. The loop runs over the limbs of rhs and those of
+// lhs are unrolled: the compiler puts the exit test of a loop nest at the
+// top, and ctcheck rejects that forward branch. XOR commutes, so the product
+// is the same.
+//
+//faest:ct
+func mulPoly2(out *[4]uint64, lhs, rhs *[2]uint64) {
+	*out = [4]uint64{}
 
-	for i, ai := range a {
-		for j, bj := range b {
-			lo, hi := clmul64(ai, bj)
-			out[i+j] ^= lo
-			out[i+j+1] ^= hi
-		}
+	for col := range 2 {
+		low, high := clmul64(lhs[0], rhs[col])
+		out[col] ^= low
+		out[col+1] ^= high
+		low, high = clmul64(lhs[1], rhs[col])
+		out[col+1] ^= low
+		out[col+2] ^= high
 	}
 }
 
-// reduce folds the top m limbs of p into the low n limbs modulo x^(64n) plus
-// poly, working from the highest limb down so that the carry of one step is
-// folded by a later one. It needs m <= n and ports gf_reduce_limbs
-// (src/faest/gf.h:95-109); the result is in p[:n].
-func reduce(p []uint64, n, m int, poly uint64) {
+// mulPoly3 sets out to the carry-less product of the 3-limb polynomials lhs
+// and rhs, as mulPoly2 does.
+//
+//faest:ct
+func mulPoly3(out *[6]uint64, lhs, rhs *[3]uint64) {
+	*out = [6]uint64{}
+
+	for col := range 3 {
+		low, high := clmul64(lhs[0], rhs[col])
+		out[col] ^= low
+		out[col+1] ^= high
+		low, high = clmul64(lhs[1], rhs[col])
+		out[col+1] ^= low
+		out[col+2] ^= high
+		low, high = clmul64(lhs[2], rhs[col])
+		out[col+2] ^= low
+		out[col+3] ^= high
+	}
+}
+
+// mulPoly4 sets out to the carry-less product of the 4-limb polynomials lhs
+// and rhs, as mulPoly2 does.
+//
+//faest:ct
+func mulPoly4(out *[8]uint64, lhs, rhs *[4]uint64) {
+	*out = [8]uint64{}
+
+	for col := range 4 {
+		low, high := clmul64(lhs[0], rhs[col])
+		out[col] ^= low
+		out[col+1] ^= high
+		low, high = clmul64(lhs[1], rhs[col])
+		out[col+1] ^= low
+		out[col+2] ^= high
+		low, high = clmul64(lhs[2], rhs[col])
+		out[col+2] ^= low
+		out[col+3] ^= high
+		low, high = clmul64(lhs[3], rhs[col])
+		out[col+3] ^= low
+		out[col+4] ^= high
+	}
+}
+
+// mulPoly2x6 sets out to the carry-less product of the 2-limb polynomial lhs
+// and the 6-limb polynomial rhs, as mulPoly2 does for equal sizes.
+//
+//faest:ct
+func mulPoly2x6(out *[8]uint64, lhs *[2]uint64, rhs *[6]uint64) {
+	*out = [8]uint64{}
+
+	for col := range 6 {
+		low, high := clmul64(lhs[0], rhs[col])
+		out[col] ^= low
+		out[col+1] ^= high
+		low, high = clmul64(lhs[1], rhs[col])
+		out[col+1] ^= low
+		out[col+2] ^= high
+	}
+}
+
+// mulPoly3x9 sets out to the carry-less product of the 3-limb polynomial lhs
+// and the 9-limb polynomial rhs, as mulPoly3 does for equal sizes.
+//
+//faest:ct
+func mulPoly3x9(out *[12]uint64, lhs *[3]uint64, rhs *[9]uint64) {
+	*out = [12]uint64{}
+
+	for col := range 9 {
+		low, high := clmul64(lhs[0], rhs[col])
+		out[col] ^= low
+		out[col+1] ^= high
+		low, high = clmul64(lhs[1], rhs[col])
+		out[col+1] ^= low
+		out[col+2] ^= high
+		low, high = clmul64(lhs[2], rhs[col])
+		out[col+2] ^= low
+		out[col+3] ^= high
+	}
+}
+
+// mulPoly4x12 sets out to the carry-less product of the 4-limb polynomial lhs
+// and the 12-limb polynomial rhs, as mulPoly4 does for equal sizes.
+//
+//faest:ct
+func mulPoly4x12(out *[16]uint64, lhs *[4]uint64, rhs *[12]uint64) {
+	*out = [16]uint64{}
+
+	for col := range 12 {
+		low, high := clmul64(lhs[0], rhs[col])
+		out[col] ^= low
+		out[col+1] ^= high
+		low, high = clmul64(lhs[1], rhs[col])
+		out[col+1] ^= low
+		out[col+2] ^= high
+		low, high = clmul64(lhs[2], rhs[col])
+		out[col+2] ^= low
+		out[col+3] ^= high
+		low, high = clmul64(lhs[3], rhs[col])
+		out[col+3] ^= low
+		out[col+4] ^= high
+	}
+}
+
+// reduce128 folds the top 2 limbs of prod into the low 2, modulo x^128 plus
+// poly128. It works from the highest limb down so that the carry of one
+// step is folded by a later one, and ports gf_reduce_limbs
+// (src/faest/gf.h:95-109). The result is in prod[:2].
+//
+//faest:ct
+func reduce128(prod *[4]uint64) {
+	const n, m = 2, 2
+
 	for i := n + m - 1; i >= n; i-- {
-		lo, hi := clmul64(p[i], poly)
-		p[i-n] ^= lo
-		p[i-n+1] ^= hi
+		low, high := clmul64(prod[i], poly128)
+		prod[i-n] ^= low
+		prod[i-n+1] ^= high
 	}
 }
 
-// Mul returns a*b in GF(2^lambda) for lambda 128, 192 or 256, and panics for
-// any other lambda. The limbs above lambda/64 of a and b are ignored and those
-// of the result are zero. It ports fe_mul (src/faest/gf.h:150-164).
-func Mul(lambda int, a, b Elem) Elem {
-	size := limbs(lambda)
+// reduce192 folds the top 3 limbs of prod into the low 3, modulo x^192 plus
+// poly128. It works from the highest limb down so that the carry of one
+// step is folded by a later one, and ports gf_reduce_limbs
+// (src/faest/gf.h:95-109). The result is in prod[:3].
+//
+//faest:ct
+func reduce192(prod *[6]uint64) {
+	const n, m = 3, 3
 
-	var prod [8]uint64
+	for i := n + m - 1; i >= n; i-- {
+		low, high := clmul64(prod[i], poly128)
+		prod[i-n] ^= low
+		prod[i-n+1] ^= high
+	}
+}
 
-	mulPoly(prod[:2*size], a[:size], b[:size])
-	reduce(prod[:2*size], size, size, modulus(lambda))
+// reduce256 folds the top 4 limbs of prod into the low 4, modulo x^256 plus
+// poly256. It works from the highest limb down so that the carry of one
+// step is folded by a later one, and ports gf_reduce_limbs
+// (src/faest/gf.h:95-109). The result is in prod[:4].
+//
+//faest:ct
+func reduce256(prod *[8]uint64) {
+	const n, m = 4, 4
 
+	for i := n + m - 1; i >= n; i-- {
+		low, high := clmul64(prod[i], poly256)
+		prod[i-n] ^= low
+		prod[i-n+1] ^= high
+	}
+}
+
+// reduce384 folds the top 2 limbs of prod into the low 6, modulo x^384 plus
+// poly384. It works from the highest limb down so that the carry of one
+// step is folded by a later one, and ports gf_reduce_limbs
+// (src/faest/gf.h:95-109). The result is in prod[:6].
+//
+//faest:ct
+func reduce384(prod *[8]uint64) {
+	const n, m = 6, 2
+
+	for i := n + m - 1; i >= n; i-- {
+		low, high := clmul64(prod[i], poly384)
+		prod[i-n] ^= low
+		prod[i-n+1] ^= high
+	}
+}
+
+// reduce576 folds the top 3 limbs of prod into the low 9, modulo x^576 plus
+// poly576. It works from the highest limb down so that the carry of one
+// step is folded by a later one, and ports gf_reduce_limbs
+// (src/faest/gf.h:95-109). The result is in prod[:9].
+//
+//faest:ct
+func reduce576(prod *[12]uint64) {
+	const n, m = 9, 3
+
+	for i := n + m - 1; i >= n; i-- {
+		low, high := clmul64(prod[i], poly576)
+		prod[i-n] ^= low
+		prod[i-n+1] ^= high
+	}
+}
+
+// reduce768 folds the top 4 limbs of prod into the low 12, modulo x^768 plus
+// poly768. It works from the highest limb down so that the carry of one
+// step is folded by a later one, and ports gf_reduce_limbs
+// (src/faest/gf.h:95-109). The result is in prod[:12].
+//
+//faest:ct
+func reduce768(prod *[16]uint64) {
+	const n, m = 12, 4
+
+	for i := n + m - 1; i >= n; i-- {
+		low, high := clmul64(prod[i], poly768)
+		prod[i-n] ^= low
+		prod[i-n+1] ^= high
+	}
+}
+
+// Mul returns lhs*rhs in GF(2^lambda) for lambda 128, 192 or 256, and panics
+// for any other lambda. The limbs above lambda/64 of lhs and rhs are ignored
+// and those of the result are zero. It ports fe_mul (src/faest/gf.h:150-164).
+//
+//nolint:mnd // The field sizes are the definition of the supported set.
+func Mul(lambda int, lhs, rhs Elem) Elem {
 	var res Elem
 
-	copy(res[:size], prod[:size])
+	switch lambda {
+	case 128:
+		var prod [4]uint64
+
+		mulPoly2(&prod, (*[2]uint64)(lhs[:2]), (*[2]uint64)(rhs[:2]))
+		reduce128(&prod)
+		copy(res[:], prod[:2])
+	case 192:
+		var prod [6]uint64
+
+		mulPoly3(&prod, (*[3]uint64)(lhs[:3]), (*[3]uint64)(rhs[:3]))
+		reduce192(&prod)
+		copy(res[:], prod[:3])
+	case 256:
+		var prod [8]uint64
+
+		mulPoly4(&prod, (*[4]uint64)(lhs[:4]), (*[4]uint64)(rhs[:4]))
+		reduce256(&prod)
+		copy(res[:], prod[:4])
+	default:
+		panic("gf: unsupported field size")
+	}
 
 	return res
 }
