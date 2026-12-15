@@ -24,9 +24,7 @@ func LeafHash(lambda int, uhash *[96]byte, leaves, out []byte) {
 	size := limbs(lambda)
 	lambdaBytes := lambda / 8
 
-	if len(out)%(3*lambdaBytes) != 0 || len(leaves) != len(out)/(3*lambdaBytes)*4*lambdaBytes {
-		panic("gf: leaf hash size mismatch")
-	}
+	checkLeafHash(lambdaBytes, leaves, out)
 
 	var hashKey [12]uint64
 
@@ -50,5 +48,15 @@ func LeafHash(lambda int, uhash *[96]byte, leaves, out []byte) {
 			binary.LittleEndian.PutUint64(out[bytesPerLimb*i:],
 				prod[i]^binary.LittleEndian.Uint64(leaves[lambdaBytes+bytesPerLimb*i:]))
 		}
+	}
+}
+
+// checkLeafHash panics unless out is a whole number of 3*lambdaBytes outputs
+// and leaves holds the 4*lambdaBytes bytes of each. lambdaBytes is lambda/8.
+//
+//nolint:mnd // The leaf is 4 field elements wide, of which the output keeps 3.
+func checkLeafHash(lambdaBytes int, leaves, out []byte) {
+	if len(out)%(3*lambdaBytes) != 0 || len(leaves) != len(out)/(3*lambdaBytes)*4*lambdaBytes {
+		panic("gf: leaf hash size mismatch")
 	}
 }

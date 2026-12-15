@@ -24,6 +24,20 @@ type Tables struct {
 	F, G, WTree, WGate, WCRT []uint64
 	MTree                    []uint64
 	TreeModuli               []uint16
+
+	wcrtM4R func() []uint16
+}
+
+// WCRTM4R returns the m4r offsets of WCRT, which libfaest's tables.c lists as
+// w_crt_m4r. Row r of the matrix has ceil(delta/4) offsets, one for each group
+// of 4 columns: for group g the offset is the byte position, in a table of 16
+// entries of 32 bytes for each group, of the entry that the group's 4 matrix
+// bits select, 32*(16*g+nibble) (gen_tables.zig m4rOffsets). A tier with 32-byte
+// registers loads that entry straight from the offset, and a tier with 16-byte
+// registers halves it. The offsets are derived on first use and shared, and
+// callers must not modify them.
+func (t *Tables) WCRTM4R() []uint16 {
+	return t.wcrtM4R()
 }
 
 // The eight table sets. libfaest points EM-128 and EM-256 at the sets of their
@@ -79,11 +93,41 @@ func decodeTables(name string, b []byte, lambda, delta, tau, nMult int) *Tables 
 		WCRT:       rdr.u64s("w_crt", lambda*words(delta)),
 		MTree:      rdr.u64s("m_tree", words(delta+1)),
 		TreeModuli: rdr.u16s("moduli", tau),
+		wcrtM4R:    nil,
 	}
 
 	rdr.done()
 
+	tables.wcrtM4R = sync.OnceValue(func() []uint16 { return m4rOffsets(tables.WCRT, delta) })
+
 	return tables
+}
+
+// m4rEntryBytes is the size of one entry of an m4r table in the offsets of
+// w_crt_m4r, and m4rGroupBits the number of matrix columns that a table covers.
+const (
+	m4rEntryBytes = 32
+	m4rGroupBits  = 4
+	m4rGroupSize  = 1 << m4rGroupBits
+)
+
+// m4rOffsets returns the offsets of a square matrix of n rows and columns, as
+// WCRTM4R describes them.
+func m4rOffsets(matrix []uint64, n int) []uint16 {
+	groups := (n + m4rGroupBits - 1) / m4rGroupBits
+	rowWords := words(n)
+	offsets := make([]uint16, n*groups)
+
+	for row := range n {
+		for group := range groups {
+			word := matrix[row*rowWords+group/(wordBits/m4rGroupBits)]
+			nibble := word >> (m4rGroupBits * (group % (wordBits / m4rGroupBits))) & (m4rGroupSize - 1)
+			entry := m4rGroupSize*group + int(nibble)
+			offsets[row*groups+group] = uint16(m4rEntryBytes * entry)
+		}
+	}
+
+	return offsets
 }
 
 // reader consumes a blob front to back and panics when the blob doesn't match

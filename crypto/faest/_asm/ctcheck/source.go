@@ -169,6 +169,9 @@ func loadSource(root, modPath, goarch string, tags []string) (*source, error) {
 	build.Default.GOARCH = goarch
 	build.Default.CgoEnabled = false
 	build.Default.BuildTags = tags
+	// The source importer resolves other modules' packages by running go list
+	// in this directory, so it must be the checked module and not ours.
+	build.Default.Dir = root
 
 	std, ok := importer.ForCompiler(token.NewFileSet(), "source", nil).(types.ImporterFrom)
 	if !ok {

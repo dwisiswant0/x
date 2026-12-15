@@ -237,7 +237,7 @@ func TestVoleRows(t *testing.T) {
 				// 8 fill it. The stride adds padding beyond the rows.
 				for _, nblocks := range []int{1, 2, 3, 4, 5, 8, 9, 19} {
 					for _, pad := range []int{0, 16, 48} {
-						checkVoleRows(t, impl, lambda, nblocks, pad, rng)
+						runVoleRows(t, impl, lambda, nblocks, pad, rng)
 					}
 				}
 			})
@@ -245,9 +245,9 @@ func TestVoleRows(t *testing.T) {
 	}
 }
 
-// checkVoleRows runs three batches of one vector through impl.voleRows and
+// runVoleRows runs three batches of one vector through impl.voleRows and
 // VoleFinish, and compares them with naiveVole.
-func checkVoleRows(t *testing.T, impl kernels, lambda, nblocks, pad int, rng *rand.Rand) {
+func runVoleRows(t *testing.T, impl kernels, lambda, nblocks, pad int, rng *rand.Rand) {
 	t.Helper()
 
 	const batches = 3

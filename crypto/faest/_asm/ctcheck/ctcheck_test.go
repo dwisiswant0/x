@@ -186,6 +186,22 @@ func TestClean(t *testing.T) {
 	}
 }
 
+// TestOtherModule checks a module that imports a package from another module,
+// which only the checked module's go.mod can resolve.
+func TestOtherModule(t *testing.T) {
+	t.Parallel()
+
+	var stdout, stderr bytes.Buffer
+
+	if status := run([]string{flagDir, "testdata/deps"}, &stdout, &stderr); status != 0 {
+		t.Fatalf("status %d\n%s%s", status, stdout.String(), stderr.String())
+	}
+
+	if !strings.Contains(stdout.String(), "ctcheck: 0 findings") {
+		t.Errorf("output %q lacks 0 findings", stdout.String())
+	}
+}
+
 func TestExitStatus(t *testing.T) {
 	t.Parallel()
 

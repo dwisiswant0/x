@@ -139,6 +139,21 @@ func Permute(states [][25]uint64) {
 // with nblocks == 0 is left alone. Absorb panics if rate is not a positive
 // multiple of 8 below 200, or if data is too short for the last block.
 func Absorb(rate int, states [][25]uint64, data []byte, stride, nblocks int) {
+	checkAbsorb(rate, states, data, stride, nblocks)
+
+	if nblocks <= 0 || len(states) == 0 {
+		return
+	}
+
+	for i := range states {
+		absorbBlocks(&states[i], data[i*stride:], rate, nblocks)
+	}
+}
+
+// checkAbsorb panics if rate is invalid, or if data is too short for the last
+// block of the last state. It does nothing more when there is nothing to
+// absorb: no blocks or no states.
+func checkAbsorb(rate int, states [][25]uint64, data []byte, stride, nblocks int) {
 	checkRate(rate)
 
 	if nblocks <= 0 || len(states) == 0 {
@@ -147,10 +162,6 @@ func Absorb(rate int, states [][25]uint64, data []byte, stride, nblocks int) {
 
 	if stride < 0 || len(data)-(len(states)-1)*stride < nblocks*rate {
 		panic("keccak: data too short")
-	}
-
-	for i := range states {
-		absorbBlocks(&states[i], data[i*stride:], rate, nblocks)
 	}
 }
 

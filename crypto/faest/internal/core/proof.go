@@ -20,16 +20,16 @@ func (w *work) qsRun(prove bool, wit, owfIn, owfOut, chall2, delta, d []byte) {
 		copy(s.delta[:], delta[:p.LambdaBytes])
 	}
 
-	k.qsSetup(p, s, chall2, prove)
-	k.qsHorner(p, s, rows, wit, d, prove)
+	k.qsSetup(p, s, chall2, prove, w.scratch)
+	k.qsHorner(p, s, rows, wit, d, prove, w.scratch)
 
 	if !p.EM {
-		k.qsKeySchedule(p, s, rows, wit, prove)
+		k.qsKeySchedule(p, s, rows, wit, prove, w.scratch)
 	}
 
 	for b := range p.Beta {
 		for r := range p.Rounds / 2 {
-			k.qsRound(p, s, rows, wit, owfIn, owfOut, b, r, prove)
+			k.qsRound(p, s, rows, wit, owfIn, owfOut, b, r, prove, w.scratch)
 		}
 	}
 

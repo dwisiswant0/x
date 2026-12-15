@@ -304,7 +304,7 @@ func TestLift(t *testing.T) {
 			rng := newRNG(t)
 
 			// The stride of the design, and the smallest one Lift accepts.
-			for _, stride := range []int{rowStride(set), 8 * liftChunks(set)} {
+			for _, stride := range []int{rowStride(set), liftColumnBytes(set)} {
 				columns := randBytes(rng, set.DeltaBits*stride)
 				want := refLift(set, columns, stride)
 
@@ -332,7 +332,7 @@ func TestGateLabels(t *testing.T) {
 
 			rng := newRNG(t)
 
-			for _, stride := range []int{rowStride(set), set.LambdaBytes} {
+			for _, stride := range []int{rowStride(set), chunkBytes} {
 				columns := randBytes(rng, set.DeltaBits*stride)
 				want := refGateLabels(set, columns, stride)
 
@@ -392,6 +392,65 @@ func TestScratchSize(t *testing.T) {
 	}
 }
 
+// TestScratchSizeLayout pins ScratchSize to the m4r tables of 32-byte entries
+// and the lifted rows of whole 32-byte chunks.
+func TestScratchSizeLayout(t *testing.T) {
+	t.Parallel()
+
+	for _, set := range params.All {
+		tables := (set.DeltaBits + 3) / 4 * 16 * 32
+		lifted := set.DeltaBits * ((set.Ell + 255) / 256 * 32)
+
+		if got := ScratchSize(set); got != tables+lifted {
+			t.Errorf("%s: ScratchSize = %d, want %d", set.KeygenName, got, tables+lifted)
+		}
+	}
+}
+
+// TestTransposeLifted feeds the helper the lifted layouts of the tiers: rows of
+// 8, 16 and 32-byte chunks, with garbage past the last word.
+func TestTransposeLifted(t *testing.T) {
+	t.Parallel()
+
+	for _, set := range params.All {
+		t.Run(set.KeygenName, func(t *testing.T) {
+			t.Parallel()
+
+			rng := newRNG(t)
+			want := randBytes(rng, set.Ell*set.LambdaBytes)
+
+			// The bits above DeltaBits are zero in every row of a lifted value.
+			for r := range set.Ell {
+				for b := set.DeltaBits; b < 8*set.LambdaBytes; b++ {
+					want[r*set.LambdaBytes+b/8] &^= 1 << (b % 8)
+				}
+			}
+
+			for _, chunk := range []int{8, 16, chunkBytes} {
+				rowBytes := (set.Ell + 8*chunk - 1) / (8 * chunk) * chunk
+				lifted := randBytes(rng, set.DeltaBits*rowBytes)
+
+				for b := range set.DeltaBits {
+					row := lifted[b*rowBytes : (b+1)*rowBytes]
+					clear(row[:(set.Ell+7)/8])
+
+					for r := range set.Ell {
+						row[r/8] |= bit(want[r*set.LambdaBytes:], b) << (r % 8)
+					}
+				}
+
+				got := bytes.Repeat([]byte{0xee}, len(want))
+
+				transposeLifted(set, lifted, rowBytes, got)
+
+				if !bytes.Equal(got, want) {
+					t.Errorf("chunk %d: rows differ at byte %d", chunk, firstDiff(got, want))
+				}
+			}
+		})
+	}
+}
+
 func TestPanics(t *testing.T) {
 	t.Parallel()
 
@@ -407,11 +466,20 @@ func TestPanics(t *testing.T) {
 		fn   func()
 	}{
 		{"lift short columns", func() { Lift(set, columns[:len(columns)-stride], stride, rows, scratch) }},
-		{"lift stride", func() { Lift(set, columns, 8*liftChunks(set)-1, rows, scratch) }},
+		{"lift stride", func() { Lift(set, columns, liftColumnBytes(set)-1, rows, scratch) }},
+		{"lift tail", func() {
+			// A column that ends before its 32-byte chunk does.
+			size := (set.DeltaBits-1)*liftColumnBytes(set) + liftColumnBytes(set) - 1
+			Lift(set, columns[:size], liftColumnBytes(set), rows, scratch)
+		}},
 		{"lift short rows", func() { Lift(set, columns, stride, rows[1:], scratch) }},
 		{"lift short scratch", func() { Lift(set, columns, stride, rows, scratch[1:]) }},
 		{"labels short columns", func() { GateLabels(set, columns[:len(columns)-stride], stride, labels, scratch) }},
-		{"labels stride", func() { GateLabels(set, columns, set.LambdaBytes-1, labels, scratch) }},
+		{"labels stride", func() { GateLabels(set, columns, chunkBytes-1, labels, scratch) }},
+		{"labels tail", func() {
+			// A column that ends before its 32-byte chunk does.
+			GateLabels(set, columns[:(set.DeltaBits-1)*chunkBytes+chunkBytes-1], chunkBytes, labels, scratch)
+		}},
 		{"labels short labels", func() { GateLabels(set, columns, stride, labels[1:], scratch) }},
 		{"labels short scratch", func() { GateLabels(set, columns, stride, labels, scratch[1:]) }},
 	}

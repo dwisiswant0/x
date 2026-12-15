@@ -83,8 +83,8 @@ func sign(t *Tier, p *params.Params, sig []byte, h *sha3.SHAKE, sk, pk, rho []by
 	hashTo(h, domH2_1, chall1, mu[:2*lb], hcom[:2*lb], c, cMult, ivPre)
 	w.emit("chall_1", chall1)
 
-	t.sign.voleHash(p.Lambda, p.Ell, chall1, w.u[:p.EllBytes], nil, &w.uBar, uTilde)
-	t.sign.voleHash(p.Lambda, p.Ell, chall1, nil, w.rows[:p.Ell*lb], &w.vBar, vTilde)
+	t.sign.voleHash(p.Lambda, p.Ell, chall1, w.u[:p.EllBytes], nil, &w.uBar, uTilde, w.scratch)
+	t.sign.voleHash(p.Lambda, p.Ell, chall1, nil, w.rows[:p.Ell*lb], &w.vBar, vTilde, w.scratch)
 	w.emit("u_sha256", w.u[:p.EllBytes])
 	w.emit("v_sha256", w.rows[:p.Ell*lb])
 	w.emitMasks("u_bar", &w.uBar)
@@ -207,7 +207,7 @@ func verify(t *Tier, p *params.Params, sig []byte, h *sha3.SHAKE, pk []byte, tra
 	hashTo(h, domH2_1, chall1, mu[:2*lb], hcom[:2*lb], c, cMult, ivPre)
 	w.emit("chall_1", chall1)
 
-	t.verify.voleHash(p.Lambda, p.Ell, chall1, nil, w.rows[:p.Ell*lb], &w.vBar, qTilde)
+	t.verify.voleHash(p.Lambda, p.Ell, chall1, nil, w.rows[:p.Ell*lb], &w.vBar, qTilde, w.scratch)
 	w.emit("q_tilde", qTilde)
 
 	dl := gf.Load(p.Lambda, delta[:])

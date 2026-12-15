@@ -1,9 +1,15 @@
 package core
 
 import (
+	"os"
+	"os/exec"
+	"runtime"
+	"runtime/debug"
 	"slices"
+	"strings"
 	"testing"
 
+	"go.dw1.io/x/crypto/faest/internal/linalg" //nolint:depguard // depguard has no allowlist without a config
 	"go.dw1.io/x/crypto/faest/internal/params" //nolint:depguard // depguard has no allowlist without a config
 )
 
@@ -37,14 +43,135 @@ func TestTiers(t *testing.T) {
 				"absorb": k.absorb != nil, "permute": k.permute != nil,
 				"leafHash": k.leafHash != nil, "voleHash": k.voleHash != nil,
 				"lift": k.lift != nil, "gateLabels": k.gateLabels != nil,
-				"qsSetup": k.qsSetup != nil, "qsHorner": k.qsHorner != nil,
-				"qsKeySchedule": k.qsKeySchedule != nil, "qsRound": k.qsRound != nil,
+				slotQSSetup: k.qsSetup != nil, slotQSHorner: k.qsHorner != nil,
+				slotQSKeySchedule: k.qsKeySchedule != nil, slotQSRound: k.qsRound != nil,
 			} {
 				if !set {
 					t.Errorf("%s.%s.%s is nil", tier.Name, name, slot)
 				}
 			}
 		}
+	}
+}
+
+// wantDefaultEnv names the tier that Default must return, for CI to say what
+// the runner should pick.
+const wantDefaultEnv = "FAEST_WANT_DEFAULT"
+
+// TestDefaultTier asserts that Default returns the tier that FAEST_WANT_DEFAULT
+// names. It skips when the variable is unset, and fails for a name that is not
+// a tier of this build.
+func TestDefaultTier(t *testing.T) {
+	t.Parallel()
+
+	want := os.Getenv(wantDefaultEnv)
+	if want == "" {
+		t.Skipf("%s is not set", wantDefaultEnv)
+	}
+
+	if !slices.ContainsFunc(Tiers(), func(tier *Tier) bool { return tier.Name == want }) {
+		t.Fatalf("%s=%q names no tier of this build, which has %v", wantDefaultEnv, want, tierNames())
+	}
+
+	if got := Default().Name; got != want {
+		t.Errorf("Default() = %q, want %q", got, want)
+	}
+}
+
+// tierNames lists the names of Tiers.
+func tierNames() []string {
+	tiers := Tiers()
+	names := make([]string, len(tiers))
+
+	for i, tier := range tiers {
+		names[i] = tier.Name
+	}
+
+	return names
+}
+
+// TestDefaultTierGODEBUG runs TestDefaultTier in a copy of the test binary with
+// the CPU feature that the accelerated tier needs switched off through GODEBUG,
+// and wants the generic tier. A tier that has the feature switched off by the
+// environment mustn't be picked, even though the hardware has it.
+//
+// It is for the amd64 and arm64 builds with assembly. Until a tier is
+// registered, Default is generic whatever the environment says, so the test
+// passes without proving anything yet.
+func TestDefaultTierGODEBUG(t *testing.T) {
+	t.Parallel()
+
+	var godebug string
+
+	switch {
+	case puregoBuild:
+		t.Skip("a purego build has no accelerated tier")
+	case runtime.GOARCH == "amd64":
+		godebug = "cpu.avx2=off"
+	case runtime.GOARCH == "arm64":
+		godebug = "cpu.aes=off"
+	default:
+		t.Skipf("%s has no accelerated tier", runtime.GOARCH)
+	}
+
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, "FAEST_IMPLEMENTATION=") || strings.HasPrefix(kv, wantDefaultEnv+"=") ||
+			strings.HasPrefix(kv, "GODEBUG=")
+	})
+
+	//nolint:gosec // the command is this test binary
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDefaultTier$", "-test.v")
+	cmd.Env = slices.Concat(env, []string{wantDefaultEnv + "=generic", "GODEBUG=" + godebug})
+
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s with GODEBUG=%s: %v\n%s", os.Args[0], godebug, err, out)
+	}
+
+	// A skipped child would pass as well, so ask for the test to have run.
+	if !strings.Contains(string(out), "--- PASS: TestDefaultTier ") {
+		t.Fatalf("the child did not run TestDefaultTier to a pass:\n%s", out)
+	}
+}
+
+// TestNewWorkScratch checks the size of the scratch of a work value, which is the
+// larger of what the tier declares and what linalg needs, and that it is wiped
+// with the rest of the work value and doesn't cost an allocation.
+//
+//nolint:paralleltest,varnamelen // it turns the collector off, which would affect the tests that run beside it
+func TestNewWorkScratch(t *testing.T) {
+	// A collection starts goroutines, which allocate and would be counted.
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+
+	p := params.FAEST128f
+
+	for _, need := range []int{0, linalg.ScratchSize(p) - 1, linalg.ScratchSize(p) + 1, 1 << 20} {
+		k := *genericSign
+		k.scratchNeed = func(*params.Params) int { return need }
+
+		w := newWork(p, &k)
+
+		if want := max(need, linalg.ScratchSize(p)); len(w.scratch) != want || cap(w.scratch) != want {
+			t.Errorf("need %d: len %d, cap %d, want %d", need, len(w.scratch), cap(w.scratch), want)
+		}
+
+		for i := range w.scratch {
+			w.scratch[i] = 0xff
+		}
+
+		scratch := w.scratch
+		w.wipe()
+
+		if slices.ContainsFunc(scratch, func(b byte) bool { return b != 0 }) {
+			t.Errorf("need %d: wipe left scratch bytes", need)
+		}
+	}
+
+	k := *genericSign
+	k.scratchNeed = func(*params.Params) int { return 1 << 20 }
+
+	if got := testing.AllocsPerRun(3, func() { newWork(p, &k) }); got != 2 {
+		t.Errorf("newWork makes %v allocations, want 2", got)
 	}
 }
 

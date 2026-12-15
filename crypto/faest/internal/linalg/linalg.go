@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	wordBits  = 64
-	wordBytes = wordBits / 8
+	bitsPerByte = 8
+	wordBits    = 64
+	wordBytes   = wordBits / bitsPerByte
 
 	// groupBits is the number of matrix columns that one m4r table covers, and
 	// groupSize is that table's number of entries (M4R_GROUPS in
@@ -28,6 +29,11 @@ const (
 
 	// groupsPerWord is the number of 4-bit groups in a matrix word.
 	groupsPerWord = wordBits / groupBits
+
+	// chunkBytes is the widest chunk of a column that a tier loads at once, a
+	// 256-bit register. A tier whose registers are narrower reads fewer bytes
+	// but never more.
+	chunkBytes = 32
 
 	// labelWords is the number of 64-bit words in a gate label, which is 32
 	// bytes wide whatever lambda is.
@@ -75,24 +81,34 @@ func MulVec(out []uint64, nrows, ncols int, matrix, vec []uint64) {
 	}
 }
 
-// liftChunks returns the number of 64-bit words of one column that Lift
-// reads, which cover the ell bits of a lifted row.
+// liftChunks returns the number of 64-bit words of one column that the
+// portable Lift reads, which cover the ell bits of a lifted row.
 func liftChunks(set *params.Params) int {
 	return words(set.Ell)
 }
 
-// tablesSize returns the bytes of the m4r tables for ncols columns: one
-// 16-entry table of words per group.
+// liftColumnBytes returns the bytes of each column that Lift may read: the ell
+// bits of a lifted row, rounded up to whole 32-byte chunks. A tier with 32-byte
+// registers loads the last chunk whole, so the columns need that much room
+// even where ell ends in the middle of it.
+func liftColumnBytes(set *params.Params) int {
+	return (set.Ell + bitsPerByte*chunkBytes - 1) / (bitsPerByte * chunkBytes) * chunkBytes
+}
+
+// tablesSize returns the bytes of the m4r tables of the portable products for
+// ncols columns: one 16-entry table of words per group.
 func tablesSize(ncols int) int {
 	return groups(ncols) * groupSize * wordBytes
 }
 
 // ScratchSize returns the size in bytes of the scratch that Lift and GateLabels
-// need for the parameter set. Lift uses all of it and GateLabels the start, but
-// both take a buffer of this size. They leave XORs of secret columns in it, so a
+// need for the parameter set. It is sized for the widest tier: the m4r tables
+// with 32-byte entries, and the lifted rows of Lift, which are DeltaBits rows
+// of liftColumnBytes. The generic Lift and GateLabels use only the start of
+// it, but both take a buffer of this size. They leave XORs of secret columns in it, so a
 // signer should wipe it.
 func ScratchSize(set *params.Params) int {
-	return tablesSize(set.DeltaBits) + set.DeltaBits*liftChunks(set)*wordBytes
+	return groups(set.DeltaBits)*groupSize*chunkBytes + set.DeltaBits*liftColumnBytes(set)
 }
 
 // m4rProduct computes the product of a public nrows by ncols matrix with the
@@ -159,36 +175,58 @@ func m4rProduct(
 }
 
 // Lift computes the lifted rows of the VOLE columns. The columns are
-// set.DeltaBits columns, each at columns[c*stride:], with at least
-// 8*ceil(set.Ell/64) readable bytes. Let w be the set.DeltaBits by
-// set.DeltaBits matrix of the CRT table, w_crt, of the set. Row r of rows, for
-// r < set.Ell, is set.LambdaBytes bytes, in which bit b, for b < set.DeltaBits,
-// is bit r of the XOR of the columns c with bit c of row b of w set, and the
-// bits from set.DeltaBits up are zero. In other words, rows is the transpose of
-// the product of w with the columns. It panics if columns, rows or scratch is
-// too short, or if stride is below 8*ceil(set.Ell/64); scratch needs
-// ScratchSize(set) bytes, and its content on entry is ignored.
+// set.DeltaBits columns, each at columns[c*stride:]. A tier may load each
+// column in 32-byte chunks, so Lift may read the first
+// 32*ceil(set.Ell/256) bytes of every column, though only the first
+// ceil(set.Ell/8) of them matter; stride must be at least that. Let w be the
+// set.DeltaBits by set.DeltaBits matrix of the CRT table, w_crt, of the set.
+// Row r of rows, for r < set.Ell, is set.LambdaBytes bytes, in which bit b, for
+// b < set.DeltaBits, is bit r of the XOR of the columns c with bit c of row b
+// of w set, and the bits from set.DeltaBits up are zero. In other words, rows
+// is the transpose of the product of w with the columns. It panics if columns,
+// rows or scratch is too short, or if stride is below 32*ceil(set.Ell/256);
+// scratch needs ScratchSize(set) bytes, and its content on entry is ignored.
 //
 // It replaces the soft lift_rows (src/faest/soft.c:408-432) and fast_lift
 // (src/faest/fast/linalg_generic.h:85-135): the product is m4rProduct with
-// on-the-fly entries, and the transpose is done 64 by 64 bits at a time.
+// on-the-fly entries, and the transpose is transposeLifted.
 func Lift(set *params.Params, columns []byte, stride int, rows, scratch []byte) {
-	delta, lambdaBytes, nchunks := set.DeltaBits, set.LambdaBytes, liftChunks(set)
+	checkLift(set, columns, stride, rows, scratch)
 
-	if stride < wordBytes*nchunks || len(columns) < (delta-1)*stride+wordBytes*nchunks ||
-		len(rows) < set.Ell*lambdaBytes || len(scratch) < ScratchSize(set) {
-		panic("linalg: lift size mismatch")
-	}
-
+	delta, nchunks := set.DeltaBits, liftChunks(set)
 	tables := scratch[:tablesSize(delta)]
 	lifted := scratch[len(tables) : len(tables)+delta*nchunks*wordBytes]
 
 	m4rProduct(set.Tables().WCRT, delta, delta, columns, stride, nchunks, lifted, nchunks, tables)
+	transposeLifted(set, lifted, nchunks*wordBytes, rows)
+}
 
-	// Word w of lifted row b holds the lifted bit b of rows 64w to 64w+63.
-	// Transposing 64 of those words gives, for each of 64 rows, 64 consecutive
-	// bits of that row (soft.c:424-431).
-	for chunk := range nchunks {
+// checkLift panics unless the arguments of Lift fit the set: it is the check
+// that every tier's Lift makes before it reads a column.
+func checkLift(set *params.Params, columns []byte, stride int, rows, scratch []byte) {
+	colBytes := liftColumnBytes(set)
+
+	if stride < colBytes || len(columns) < (set.DeltaBits-1)*stride+colBytes ||
+		len(rows) < set.Ell*set.LambdaBytes || len(scratch) < ScratchSize(set) {
+		panic("linalg: lift size mismatch")
+	}
+}
+
+// transposeLifted turns the lifted product of Lift into rows. Row b of lifted,
+// for b < set.DeltaBits, is at lifted[b*rowBytes:] and holds bit b of every
+// lifted row, as little-endian words in which word w covers the rows 64w to
+// 64w+63. rowBytes is at least 8*ceil(set.Ell/64), and a tier whose product
+// works in wider chunks passes its own row size; the bytes past the last word
+// are not read. transposeLifted writes rows as Lift describes, set.Ell rows of
+// set.LambdaBytes bytes. The caller has checked the lengths.
+//
+// Every tier's Lift ends in it, after its own product. Transposing 64 of those
+// words gives, for each of 64 rows, 64 consecutive bits of that row
+// (soft.c:424-431).
+func transposeLifted(set *params.Params, lifted []byte, rowBytes int, rows []byte) {
+	delta, lambdaBytes := set.DeltaBits, set.LambdaBytes
+
+	for chunk := range liftChunks(set) {
 		nrows := min(set.Ell-wordBits*chunk, wordBits)
 
 		for part := range lambdaBytes / wordBytes {
@@ -196,7 +234,7 @@ func Lift(set *params.Params, columns []byte, stride int, rows, scratch []byte) 
 
 			for idx := range block {
 				if bit := wordBits*part + idx; bit < delta {
-					block[idx] = binary.LittleEndian.Uint64(lifted[wordBytes*(bit*nchunks+chunk):])
+					block[idx] = binary.LittleEndian.Uint64(lifted[bit*rowBytes+wordBytes*chunk:])
 				}
 			}
 
@@ -210,24 +248,29 @@ func Lift(set *params.Params, columns []byte, stride int, rows, scratch []byte) 
 }
 
 // GateLabels computes the label of each multiplication gate from the VOLE
-// columns. The columns are set.DeltaBits columns, each at columns[c*stride:],
-// with at least set.LambdaBytes readable bytes. Label e, for e < set.NMult, is
-// at labels[32*e:] and is the XOR of the columns c with bit c of row e of the
-// gate table g of the set set. Only its first set.LambdaBytes bytes are written.
-// It panics if columns, labels or scratch is too short, or if stride is below
-// set.LambdaBytes; scratch needs ScratchSize(set) bytes, and its content on
-// entry is ignored.
+// columns. The columns are set.DeltaBits columns, each at columns[c*stride:].
+// A tier may load each column as one 32-byte chunk, so GateLabels may read the
+// first 32 bytes of every column, though only the first set.LambdaBytes of them
+// matter; stride must be at least 32. Label e, for e < set.NMult, is at
+// labels[32*e:] and is the XOR of the columns c with bit c of row e of the gate
+// table g of the set set. Only its first set.LambdaBytes bytes are written. It
+// panics if columns, labels or scratch is too short, or if stride is below 32;
+// scratch needs ScratchSize(set) bytes, and its content on entry is ignored.
 //
 // It replaces the XOR loop of the soft gate_hashes (src/faest/soft.c:387-393)
 // and fast_gate_labels (src/faest/fast/linalg_generic.h:137-144).
 func GateLabels(set *params.Params, columns []byte, stride int, labels, scratch []byte) {
-	delta, lambdaBytes := set.DeltaBits, set.LambdaBytes
+	checkGateLabels(set, columns, stride, labels, scratch)
 
-	if stride < lambdaBytes || len(columns) < (delta-1)*stride+lambdaBytes ||
+	m4rProduct(set.Tables().G, set.NMult, set.DeltaBits, columns, stride, set.LambdaBytes/wordBytes,
+		labels, labelWords, scratch[:tablesSize(set.DeltaBits)])
+}
+
+// checkGateLabels panics unless the arguments of GateLabels fit the set: it is
+// the check that every tier's GateLabels makes before it reads a column.
+func checkGateLabels(set *params.Params, columns []byte, stride int, labels, scratch []byte) {
+	if stride < chunkBytes || len(columns) < (set.DeltaBits-1)*stride+chunkBytes ||
 		len(labels) < set.NMult*labelWords*wordBytes || len(scratch) < ScratchSize(set) {
 		panic("linalg: gate labels size mismatch")
 	}
-
-	m4rProduct(set.Tables().G, set.NMult, delta, columns, stride, lambdaBytes/wordBytes,
-		labels, labelWords, scratch[:tablesSize(delta)])
 }

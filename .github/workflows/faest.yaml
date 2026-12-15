@@ -17,7 +17,8 @@ permissions:
 
 # tests.yaml runs the module on three operating systems, with the default
 # build. These jobs cover what it doesn't: the purego build, the big-endian
-# target, the constant-time check and the generated tables.
+# target, the arm64 runner, vet for every architecture, the constant-time
+# check and the generated files.
 jobs:
   test-purego:
     runs-on: ubuntu-latest
@@ -67,6 +68,60 @@ jobs:
         env:
           GOARCH: s390x
 
+  # Run the tests natively on arm64. FAEST_WANT_DEFAULT names the tier that
+  # Default must pick there.
+  test-arm64:
+    runs-on: ubuntu-24.04-arm
+    defaults:
+      run:
+        working-directory: crypto/faest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: crypto/faest/go.mod
+          cache: false
+      - run: go test -short ./...
+        env:
+          FAEST_WANT_DEFAULT: generic
+
+  # Check the tier that Default picks on amd64. TestDefaultTierGODEBUG covers
+  # the fallback when a CPU feature is switched off, and every job that tests
+  # the whole module runs it.
+  test-amd64-tiers:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crypto/faest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: crypto/faest/go.mod
+          cache: false
+      - run: go test -run '^TestDefaultTier$' ./internal/core
+        env:
+          FAEST_WANT_DEFAULT: generic
+
+  # vet checks each architecture on its own, so that asmdecl sees the assembly
+  # of the amd64 and arm64 tiers, and then the purego build.
+  vet:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crypto/faest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: crypto/faest/go.mod
+          cache: false
+      - run: |
+          for arch in amd64 arm64 s390x; do
+            GOARCH=$arch go vet ./...
+          done
+      - run: go vet -tags purego ./...
+
   # ctcheck lives in the _asm module, which tests.yaml skips, so this job also
   # tests and vets it.
   ctcheck:
@@ -83,6 +138,26 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - run: go run ./ctcheck
+      - run: go run ./ctcheck -tags purego
+
+  # Run the generators in the _asm module and fail if the files they write
+  # differ from the committed ones.
+  generate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crypto/faest/_asm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: crypto/faest/go.mod
+          cache: false
+      - run: go generate ./...
+      - name: Check that the committed files are current
+        run: |
+          git diff --exit-code -- ..
+          test -z "$(git ls-files --others --exclude-standard -- ..)"
 
   # Regenerate the embedded tables from libfaest at the commit that NOTICE
   # names, and fail if they differ from the committed files.

@@ -76,7 +76,8 @@ type work struct {
 	mid, stream, com []byte
 	// prgOut holds the expansion of voleBatch leaf seeds. rows holds Ell rows
 	// of lambda/8 bytes, the lifted v or q. labels holds the label of each
-	// gate. scratch is the linalg kernels' scratch. witness holds the witness.
+	// gate. scratch is the kernels' scratch (see kernels). witness holds the
+	// witness.
 	prgOut, rows, labels, scratch, witness []byte
 
 	// hash state of the commitments of the vectors, and the Keccak states of
@@ -148,7 +149,7 @@ func newWork(p *params.Params, k *kernels) *work {
 		voleBatch * 4 * lb,
 		p.Ell*lb + 1024,
 		p.NMult * 32,
-		linalg.ScratchSize(p),
+		max(k.scratchNeed(p), linalg.ScratchSize(p)),
 		p.EllBytes,
 	}
 

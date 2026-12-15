@@ -70,9 +70,11 @@ var sets = []struct{ name, prefix string }{
 // element width in bytes, and whether it goes into the blob and into the
 // digest file. The blob holds the first seven, in this order.
 //
-// The digest file lists the arrays that later PRs derive or load. f_gfni,
-// w_tree_gfni and w_gate_gfni are parsed and counted but not listed, because
-// the port computes those products in generic Go.
+// The digest file also lists the arrays that the port derives instead of
+// embedding, so that a test can check them: w_crt_m4r, and w_crt_gfni and
+// g_gfni for the GFNI tier. f_gfni, w_tree_gfni and w_gate_gfni are parsed
+// and counted but not listed, because the port computes those products in
+// generic Go.
 //
 //nolint:gochecknoglobals // read-only table
 var arrays = []struct {

@@ -348,7 +348,7 @@ func (w *work) open(root []byte, hidden []uint16, out []byte) {
 		// The marked internal nodes of the level come before its leaves, and
 		// their seeds are in w.keys at the same index.
 		k.prgMany(p.Lambda, &w.iv, w.keys[first*params.MaxLambdaBytes:], params.MaxLambdaBytes,
-			pt.marked[first:first+n], w.children[:], 128, 2*lb) //nolint:mnd // a child buffer is 128 bytes
+			pt.marked[first:first+n], w.children[:], 128, 2*lb, w.scratch) //nolint:mnd // a child buffer is 128 bytes
 
 		parent := 0
 
@@ -388,13 +388,13 @@ func (w *work) open(root []byte, hidden []uint16, out []byte) {
 
 	if p.EM {
 		k.prgMany(p.Lambda, &w.iv, w.leafKeys[:], params.MaxLambdaBytes, w.tweaks[:p.Tau],
-			w.children[:], p.ComLength, p.ComLength)
+			w.children[:], p.ComLength, p.ComLength, w.scratch)
 		copy(out, w.children[:p.Tau*p.ComLength])
 
 		return
 	}
 
 	k.prgMany(p.Lambda, &w.iv, w.leafKeys[:], params.MaxLambdaBytes, w.tweaks[:p.Tau],
-		w.children[:], 4*lb, 4*lb)
-	k.leafHash(p.Lambda, &w.uhash, w.children[:p.Tau*4*lb], out[:p.Tau*p.ComLength])
+		w.children[:], 4*lb, 4*lb, w.scratch)
+	k.leafHash(p.Lambda, &w.uhash, w.children[:p.Tau*4*lb], out[:p.Tau*p.ComLength], w.scratch)
 }

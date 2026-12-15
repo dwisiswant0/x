@@ -512,7 +512,7 @@ func (q *qsMath) inverseSbox(y *qlane) qpoly {
 // r1*t^(M-1-k), for M constraints, s and t the two points of chall2.
 //
 //nolint:varnamelen // a port of the cited C, whose names and numbers are kept
-func qsSetupGeneric(p *params.Params, s *qsState, chall2 []byte, prove bool) {
+func qsSetupGeneric(p *params.Params, s *qsState, chall2 []byte, prove bool, _ []byte) {
 	q := newQSMath(p, s, prove)
 	lb := p.LambdaBytes
 
@@ -554,7 +554,7 @@ func qsSetupGeneric(p *params.Params, s *qsState, chall2 []byte, prove bool) {
 // the row of every witness bit that d has set.
 //
 //nolint:funlen,varnamelen // a port of the cited C, whose names and numbers are kept
-func qsHornerGeneric(p *params.Params, s *qsState, rows, w, d []byte, prove bool) {
+func qsHornerGeneric(p *params.Params, s *qsState, rows, w, d []byte, prove bool, _ []byte) {
 	q := newQSMath(p, s, prove)
 	lb := p.LambdaBytes
 
@@ -630,7 +630,7 @@ func qsHornerGeneric(p *params.Params, s *qsState, rows, w, d []byte, prove bool
 // 916-937). It isn't called for EM, whose key schedule is public.
 //
 //nolint:cyclop,funlen,mnd,varnamelen // a port of the cited C, whose names and numbers are kept
-func qsKeyScheduleGeneric(p *params.Params, s *qsState, rows, w []byte, prove bool) {
+func qsKeyScheduleGeneric(p *params.Params, s *qsState, rows, w []byte, prove bool, _ []byte) {
 	q := newQSMath(p, s, prove)
 	lb, nk := p.LambdaBytes, p.NK
 
@@ -721,7 +721,9 @@ func (q *qsMath) keyLin(prod, lin *qpoly) gf.Elem {
 // round.
 //
 //nolint:cyclop,funlen,gocognit,mnd,varnamelen // a port of one iteration of qs_encryption
-func qsRoundGeneric(p *params.Params, s *qsState, rows, w, owfIn, owfOut []byte, b, r int, prove bool) {
+func qsRoundGeneric(
+	p *params.Params, s *qsState, rows, w, owfIn, owfOut []byte, b, r int, prove bool, _ []byte,
+) {
 	q := newQSMath(p, s, prove)
 	nst := p.NSt
 	bl := 4 * nst //nolint:mnd // a word is 4 bytes

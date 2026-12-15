@@ -109,7 +109,7 @@ func (w *work) gateHashes(sign bool) {
 			}
 		}
 
-		w.k.permute(w.states[:n])
+		w.k.permute(w.states[:n], w.scratch)
 
 		for l := range n {
 			m := first + l
@@ -144,7 +144,7 @@ func (w *work) grind(prefix, chall3 []byte) uint32 {
 	// the padding by hand. The counter then goes in the word after the rest.
 	nfull := len(prefix) / rate
 	w.states[0] = [25]uint64{}
-	w.k.absorb(rate, w.states[:1], prefix, 0, nfull)
+	w.k.absorb(rate, w.states[:1], prefix, 0, nfull, w.scratch)
 
 	tail := prefix[nfull*rate:]
 	base := w.states[0]
@@ -165,7 +165,7 @@ func (w *work) grind(prefix, chall3 []byte) uint32 {
 			batch[l][cw] ^= first + uint64(l)
 		}
 
-		w.k.permute(batch)
+		w.k.permute(batch, w.scratch)
 
 		for l := range batch {
 			if batch[l][lb/8-1]>>(p.DeltaBits%wordBits) != 0 {

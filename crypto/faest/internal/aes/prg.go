@@ -178,6 +178,24 @@ func prgMany(
 	tweaks []uint32,
 	out []byte, outStride, outLen int,
 ) {
+	checkPRGMany(lambda, keys, keyStride, tweaks, out, outStride, outLen)
+
+	if len(tweaks) == 0 {
+		return
+	}
+
+	var s stream
+	for q, tweak := range tweaks {
+		s.init(lambda, keys[q*keyStride:], vartime)
+
+		ctr := counterBlock(ivec, tweak)
+		s.keystream(&ctr, out[q*outStride:q*outStride+outLen])
+	}
+}
+
+// checkPRGMany panics if lambda is unsupported, or if the strides or buffers of
+// PRGMany are too small for len(tweaks) keys. It does nothing more for no keys.
+func checkPRGMany(lambda int, keys []byte, keyStride int, tweaks []uint32, out []byte, outStride, outLen int) {
 	checkLambda(lambda)
 
 	keyLen := lambda / byteBits
@@ -196,14 +214,6 @@ func prgMany(
 
 	if len(keys) < (count-1)*keyStride+keyLen || len(out) < (count-1)*outStride+outLen {
 		panic("aes: PRGMany buffer is too short")
-	}
-
-	var s stream
-	for q, tweak := range tweaks {
-		s.init(lambda, keys[q*keyStride:], vartime)
-
-		ctr := counterBlock(ivec, tweak)
-		s.keystream(&ctr, out[q*outStride:q*outStride+outLen])
 	}
 }
 
@@ -230,20 +240,26 @@ func ExpandLevelVartime(lambda int, ivec *[16]byte, nodes []byte, first uint32, 
 }
 
 func expandLevel(vartime bool, lambda int, ivec *[16]byte, nodes []byte, first uint32, count int) {
-	checkLambda(lambda)
+	checkExpandLevel(lambda, nodes, count)
 
 	keyLen := lambda / byteBits
 	childLen := childrenPerNode * keyLen
-
-	if len(nodes) < count*childLen {
-		panic("aes: ExpandLevel nodes is too short")
-	}
 
 	var strm stream
 	for q := count - 1; q >= 0; q-- {
 		strm.init(lambda, nodes[q*keyLen:], vartime)
 		ctr := counterBlock(ivec, first+uint32(q)) //nolint:gosec // A node count is far below 2^32.
 		strm.keystream(&ctr, nodes[q*childLen:(q+1)*childLen])
+	}
+}
+
+// checkExpandLevel panics if lambda is unsupported or nodes is too short for
+// count nodes and their children.
+func checkExpandLevel(lambda int, nodes []byte, count int) {
+	checkLambda(lambda)
+
+	if len(nodes) < count*childrenPerNode*(lambda/byteBits) {
+		panic("aes: ExpandLevel nodes is too short")
 	}
 }
 
@@ -301,9 +317,7 @@ func voleRows(
 	acc []byte, stride int,
 	total []byte,
 ) {
-	checkLambda(lambda)
-
-	checkVoleBuffers(lambda/byteBits, seeds, seedStride, nblocks, acc, stride, total)
+	checkVoleRows(lambda, seeds, seedStride, nblocks, acc, stride, total)
 
 	ctr := counterBlock(ivec, tweak)
 
@@ -335,8 +349,13 @@ func voleRows(
 	}
 }
 
-// checkVoleBuffers panics if the strides or buffers of VoleRows are too small.
-func checkVoleBuffers(keyLen int, seeds []byte, seedStride, nblocks int, acc []byte, stride int, total []byte) {
+// checkVoleRows panics if lambda is unsupported, or if the strides or buffers of
+// VoleRows are too small.
+func checkVoleRows(lambda int, seeds []byte, seedStride, nblocks int, acc []byte, stride int, total []byte) {
+	checkLambda(lambda)
+
+	keyLen := lambda / byteBits
+
 	if blockBytes*nblocks > stride {
 		panic("aes: VoleRows stride is shorter than a row")
 	}
@@ -363,6 +382,13 @@ func checkVoleBuffers(keyLen int, seeds []byte, seedStride, nblocks int, acc []b
 // It ports leaf_finish with fold_finish (src/faest/fast/leaves.h:261-277,
 // src/faest/fast/one_lane.h:43-47).
 func VoleFinish(acc []byte, stride int, columns []byte) {
+	checkVoleFinish(acc, stride, columns)
+
+	copy(columns[:voleLevels*stride], acc[:voleLevels*stride])
+}
+
+// checkVoleFinish panics if acc or columns is too short for stride.
+func checkVoleFinish(acc []byte, stride int, columns []byte) {
 	if len(acc) < VoleAccRows*stride {
 		panic("aes: VoleFinish acc is too short")
 	}
@@ -370,6 +396,4 @@ func VoleFinish(acc []byte, stride int, columns []byte) {
 	if len(columns) < voleLevels*stride {
 		panic("aes: VoleFinish columns is too short")
 	}
-
-	copy(columns[:voleLevels*stride], acc[:voleLevels*stride])
 }

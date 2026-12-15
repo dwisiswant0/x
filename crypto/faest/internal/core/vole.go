@@ -104,7 +104,7 @@ func (w *work) volePass(h *sha3.SHAKE, root []byte, hidden []uint16, opening, hc
 
 	for i := range p.Tau {
 		acc := w.acc[i*w.accStride():]
-		w.k.voleFinish(acc, w.stride, w.columns[p.ColumnOffset(i)*w.stride:])
+		w.k.voleFinish(acc, w.stride, w.columns[p.ColumnOffset(i)*w.stride:], w.scratch)
 	}
 }
 
@@ -119,7 +119,7 @@ func (w *work) accStride() int {
 //
 //nolint:mnd // a port of the cited C, whose names and numbers are kept
 func (w *work) expand(buf []byte, first uint32, count int, rv *revealed) {
-	w.k.expandLevel(w.p.Lambda, &w.iv, buf, first, count)
+	w.k.expandLevel(w.p.Lambda, &w.iv, buf, first, count, w.scratch)
 
 	if rv != nil {
 		rv.patch(w.p.LambdaBytes, buf, 2*first+1, 2*count)
@@ -222,14 +222,14 @@ func (w *work) leafCommit(i int, keys []byte, keyStride int) ([]byte, int) {
 	}
 
 	if p.EM {
-		w.k.prgMany(p.Lambda, &w.iv, keys, keyStride, tweaks, com, p.ComLength, p.ComLength)
+		w.k.prgMany(p.Lambda, &w.iv, keys, keyStride, tweaks, com, p.ComLength, p.ComLength, w.scratch)
 		w.comFill[i] += voleBatch * p.ComLength
 
 		return keys, keyStride
 	}
 
-	w.k.prgMany(p.Lambda, &w.iv, keys, keyStride, tweaks, w.prgOut, 4*lb, 4*lb)
-	w.k.leafHash(p.Lambda, &w.uhash, w.prgOut[:voleBatch*4*lb], com[:voleBatch*p.ComLength])
+	w.k.prgMany(p.Lambda, &w.iv, keys, keyStride, tweaks, w.prgOut, 4*lb, 4*lb, w.scratch)
+	w.k.leafHash(p.Lambda, &w.uhash, w.prgOut[:voleBatch*4*lb], com[:voleBatch*p.ComLength], w.scratch)
 	w.comFill[i] += voleBatch * p.ComLength
 
 	return w.prgOut, 4 * lb
@@ -247,7 +247,7 @@ func (w *work) leafVole(i int, seeds []byte, seedStride int) {
 
 	tweak := voleTweak + uint32(i) //nolint:gosec // i is a vector number
 
-	w.k.voleRows(p.Lambda, &w.iv, tweak, seeds, seedStride, w.nb, acc, w.stride, total)
+	w.k.voleRows(p.Lambda, &w.iv, tweak, seeds, seedStride, w.nb, acc, w.stride, total, w.scratch)
 
 	// The leaf number of the batch picks the levels the sum is added to.
 	// Where a sum is held back until its sibling comes is public: it only
@@ -288,7 +288,7 @@ func (w *work) flush(n int) {
 		return
 	}
 
-	w.k.absorb(rate, w.sponge[:n], w.com, comWindow, nblocks)
+	w.k.absorb(rate, w.sponge[:n], w.com, comWindow, nblocks, w.scratch)
 
 	used := nblocks * rate
 
@@ -328,7 +328,7 @@ func (w *work) finishCommitments(h *sha3.SHAKE, hcom []byte) {
 		buf[rate-1] ^= padEnd
 	}
 
-	w.k.absorb(rate, w.sponge[:p.Tau], w.com, comWindow, 1)
+	w.k.absorb(rate, w.sponge[:p.Tau], w.com, comWindow, 1, w.scratch)
 
 	for i := range p.Tau {
 		for j := range p.Lambda / 32 {

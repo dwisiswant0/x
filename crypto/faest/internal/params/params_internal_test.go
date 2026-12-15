@@ -527,8 +527,8 @@ func TestDigests(t *testing.T) {
 
 	digests := digestLines(t)
 
-	// The file also lists the arrays that later PRs decode: w_crt_gfni, g_gfni
-	// and w_crt_m4r for each set. Each set has 10 lines, and qs has 4.
+	// The file also lists w_crt_gfni and g_gfni, which no tier decodes yet. Each
+	// set has 10 lines, w_crt_m4r among them, and qs has 4.
 	if want := len(tableSets)*10 + 4; len(digests) != want {
 		t.Errorf("tables.sha256 has %d lines, want %d", len(digests), want)
 	}
@@ -546,6 +546,7 @@ func TestDigests(t *testing.T) {
 			{"w_crt", sum64(tables.WCRT)},
 			{"m_tree", sum64(tables.MTree)},
 			{"moduli", sum16(tables.TreeModuli)},
+			{"w_crt_m4r", sum16(tables.WCRTM4R())},
 		}
 
 		for _, array := range arrays {
@@ -560,6 +561,87 @@ func TestDigests(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestWCRTM4R checks the derived offsets against the lengths and the first
+// elements that tables.c gives for each set, and against the definition: the
+// offset of group g of row r is where the entry for the row's nibble sits in a
+// table of 16 entries of 32 bytes per group. TestDigests compares the whole
+// array with the digest of tables.c.
+func TestWCRTM4R(t *testing.T) {
+	t.Parallel()
+
+	// The array sizes are those of the t<set>_w_crt_m4r declarations of
+	// tables.c, and the first three elements are read off the C source.
+	spots := map[string]struct {
+		size  int
+		first [3]uint16
+	}{
+		"128s":    {3751, [3]uint16{0x01e0, 0x0340, 0x0480}},
+		"128f":    {3600, [3]uint16{0x0100, 0x0200, 0x0400}},
+		"192s":    {8100, [3]uint16{0x00a0, 0x02c0, 0x0420}},
+		"192f":    {8464, [3]uint16{0x01a0, 0x0240, 0x0420}},
+		"256s":    {15750, [3]uint16{0x01c0, 0x0280, 0x04c0}},
+		"256f":    {15376, [3]uint16{0x00c0, 0x02e0, 0x0560}},
+		"em-192s": {8464, [3]uint16{0x0160, 0x0300, 0x0420}},
+		"em-192f": {8464, [3]uint16{0x00a0, 0x0200, 0x0420}},
+	}
+
+	for name, set := range tableSets {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			want, ok := spots[name]
+			if !ok {
+				t.Fatalf("no expectations for table set %s", name)
+			}
+
+			tables := set.Tables()
+			got := tables.WCRTM4R()
+
+			if len(got) != want.size {
+				t.Fatalf("%d offsets, want %d", len(got), want.size)
+			}
+
+			if [3]uint16(got[:3]) != want.first {
+				t.Errorf("first offsets = %#x, want %#x", got[:3], want.first)
+			}
+
+			if i := firstOffsetMismatch(tables, set.DeltaBits, got); i >= 0 {
+				t.Fatalf("offset %d = %d", i, got[i])
+			}
+
+			if &tables.WCRTM4R()[0] != &got[0] {
+				t.Error("WCRTM4R() returned a different slice the second time")
+			}
+		})
+	}
+}
+
+// firstOffsetMismatch returns the index of the first of the offsets that is not
+// the definition of w_crt_m4r for a matrix of delta rows and columns, or -1. The
+// offset of group g of row r is 32*(16*g+nibble), where nibble is the 4 bits of
+// the row that start at column 4*g, and bits beyond delta are zero.
+func firstOffsetMismatch(tables *Tables, delta int, offsets []uint16) int {
+	groups := (delta + 3) / 4
+
+	for row := range delta {
+		for group := range groups {
+			var nibble int
+
+			for bit := range 4 {
+				if col := 4*group + bit; col < delta {
+					nibble |= int(tables.WCRT[row*words(delta)+col/64]>>(col%64)&1) << bit
+				}
+			}
+
+			if idx := row*groups + group; offsets[idx] != uint16(32*(16*group+nibble)) {
+				return idx
+			}
+		}
+	}
+
+	return -1
 }
 
 // flatConsts, flatConjugates and flatPairBits list the elements of the QS

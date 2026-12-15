@@ -30,7 +30,7 @@ func (w *work) commit(h *sha3.SHAKE, root, c, cMult, hcom []byte) {
 	// The high bits of the masks come from the root, with a tweak of their own.
 	uHi := w.hbuf[:16]
 	w.tweaks[0] = voleTweak - 1
-	w.k.prgMany(p.Lambda, &w.iv, root[:lb], lb, w.tweaks[:1], uHi, len(uHi), (nMask*p.WGrind+7)/8)
+	w.k.prgMany(p.Lambda, &w.iv, root[:lb], lb, w.tweaks[:1], uHi, len(uHi), (nMask*p.WGrind+7)/8, w.scratch)
 
 	w.masksUBar(uHi)
 	w.treeResidues()
