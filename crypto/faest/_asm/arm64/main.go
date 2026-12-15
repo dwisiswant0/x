@@ -31,6 +31,7 @@ type unit struct {
 //nolint:gochecknoglobals // the list of generated files
 var units = []unit{
 	{"internal/aes/prg_arm64.s", false, genAES},
+	{"internal/gf/gf_arm64.s", false, genGF},
 }
 
 func main() {
@@ -65,5 +66,15 @@ func genAES(e *emitter) {
 		g.prgMany()
 		g.expandLevel()
 		g.voleRows()
+	}
+}
+
+// genGF writes the kernels of internal/gf.
+func genGF(e *emitter) {
+	for _, lambda := range []int{128, 192, 256} {
+		g := newGFGen(e, lambda)
+		g.leafHash()
+		g.voleHash(false)
+		g.voleHash(true)
 	}
 }

@@ -97,3 +97,15 @@ func vb(n int) string { return fmt.Sprintf("V%d.B16", n) }
 func vs(n int) string { return fmt.Sprintf("V%d.S4", n) }
 func vd(n int) string { return fmt.Sprintf("V%d.D2", n) }
 func fq(n int) string { return fmt.Sprintf("F%d", n) }
+
+// pmull writes the carry-less product of the low 64-bit lanes of a and b to dst,
+// or of the high lanes if high is set.
+func (e *emitter) pmull(high bool, a, b, dst int) {
+	if high {
+		e.opf("VPMULL2 %s, %s, V%d.Q1", vd(a), vd(b), dst)
+
+		return
+	}
+
+	e.opf("VPMULL V%d.D1, %s, V%d.Q1", a, fmt.Sprintf("V%d.D1", b), dst)
+}

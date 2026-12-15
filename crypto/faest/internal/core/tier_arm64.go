@@ -5,6 +5,7 @@ package core
 import (
 	"go.dw1.io/x/crypto/faest/internal/aes"    //nolint:depguard // depguard has no allowlist without a config
 	"go.dw1.io/x/crypto/faest/internal/cpu"    //nolint:depguard // depguard has no allowlist without a config
+	"go.dw1.io/x/crypto/faest/internal/gf"     //nolint:depguard // depguard has no allowlist without a config
 	"go.dw1.io/x/crypto/faest/internal/params" //nolint:depguard // depguard has no allowlist without a config
 )
 
@@ -30,8 +31,8 @@ var (
 		voleFinish:    voleFinishGeneric,
 		absorb:        absorbGeneric,
 		permute:       permuteGeneric,
-		leafHash:      leafHashGeneric,
-		voleHash:      voleHashGeneric,
+		leafHash:      gf.LeafHashNEON,
+		voleHash:      gf.VoleHashNEON,
 		lift:          genericSign.lift,
 		gateLabels:    genericSign.gateLabels,
 		qsSetup:       qsSetupGeneric,
@@ -48,5 +49,5 @@ var (
 // neonScratch returns the scratch that the kernels of the neon_aes tier need
 // for a run of the set p.
 func neonScratch(*params.Params) int {
-	return aes.ScratchNEON
+	return max(aes.ScratchNEON, gf.ScratchNEON)
 }
