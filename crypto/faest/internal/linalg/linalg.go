@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 
 	"go.dw1.io/x/crypto/faest/internal/params" //nolint:depguard // depguard has no allowlist without a config
+	"go.dw1.io/x/crypto/faest/internal/span"   //nolint:depguard // depguard has no allowlist without a config
 )
 
 const (
@@ -369,7 +370,7 @@ func Lift(set *params.Params, columns []byte, stride int, rows, scratch []byte) 
 func checkLift(set *params.Params, columns []byte, stride int, rows, scratch []byte) {
 	colBytes := liftColumnBytes(set)
 
-	if stride < colBytes || len(columns) < (set.DeltaBits-1)*stride+colBytes ||
+	if stride < colBytes || !span.Strided(len(columns), set.DeltaBits, stride, colBytes) ||
 		len(rows) < set.Ell*set.LambdaBytes || len(scratch) < ScratchSize(set) {
 		panic("linalg: lift size mismatch")
 	}
@@ -432,7 +433,7 @@ func GateLabels(set *params.Params, columns []byte, stride int, labels, scratch 
 // checkGateLabels panics unless the arguments of GateLabels fit the set: it is
 // the check that every tier's GateLabels makes before it reads a column.
 func checkGateLabels(set *params.Params, columns []byte, stride int, labels, scratch []byte) {
-	if stride < chunkBytes || len(columns) < (set.DeltaBits-1)*stride+chunkBytes ||
+	if stride < chunkBytes || !span.Strided(len(columns), set.DeltaBits, stride, chunkBytes) ||
 		len(labels) < set.NMult*labelWords*wordBytes || len(scratch) < ScratchSize(set) {
 		panic("linalg: gate labels size mismatch")
 	}

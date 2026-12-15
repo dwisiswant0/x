@@ -10,5 +10,5 @@
 // The package ports libfaest's soft tier (src/faest/soft_aes.h,
 // src/common/softaes.c and src/faest/soft.c) at commit
 // 2bb864ca7e60be832a1958c8c52a2c227cd4cd22. It imports only the standard
-// library.
+// library and internal/span.
 package aes

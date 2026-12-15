@@ -1,6 +1,8 @@
 package core
 
 import (
+	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"runtime"
@@ -174,12 +176,17 @@ func TestNewWorkScratch(t *testing.T) {
 	}
 }
 
-// TestKernelsRejectNegative checks that every usable tier's AES kernels panic
-// on a negative count, length or stride. A negative size passes a comparison
-// against a buffer length, and an assembly kernel has no slice bound to stop
-// it, so the check helpers must reject it.
-func TestKernelsRejectNegative(t *testing.T) {
-	t.Parallel()
+// panicCall is a kernel call that must panic. want is a substring of the panic
+// message of the check that must catch it; an empty want accepts any panic.
+type panicCall struct {
+	want string
+	call func(kern *kernels)
+}
+
+// testKernelsPanic runs each call on both kernel tables of every usable tier,
+// in a parallel subtest of its own, and fails unless it panics with its message.
+func testKernelsPanic(t *testing.T, calls map[string]panicCall) {
+	t.Helper()
 
 	for _, tier := range Tiers() {
 		if !tier.Usable() {
@@ -187,41 +194,140 @@ func TestKernelsRejectNegative(t *testing.T) {
 		}
 
 		for table, kern := range map[string]*kernels{"sign": tier.sign, "verify": tier.verify} {
-			for name, call := range negativeSizeCalls() {
+			for name, kcall := range calls {
 				t.Run(tier.Name+"/"+table+"/"+name, func(t *testing.T) {
 					t.Parallel()
 
 					defer func() {
-						if recover() == nil {
-							t.Error("no panic")
+						got := recover()
+						if got == nil {
+							t.Fatalf("no panic, want %q", kcall.want)
+						}
+
+						if msg := fmt.Sprint(got); !strings.Contains(msg, kcall.want) {
+							t.Errorf("panic = %q, want it to contain %q", msg, kcall.want)
 						}
 					}()
 
-					call(kern)
+					kcall.call(kern)
 				})
 			}
 		}
 	}
 }
 
+// TestKernelsRejectNegative checks that every usable tier's AES kernels panic
+// on a negative count, length or stride. A negative size passes a comparison
+// against a buffer length, and an assembly kernel has no slice bound to stop
+// it, so the check helpers must reject it.
+func TestKernelsRejectNegative(t *testing.T) {
+	t.Parallel()
+
+	testKernelsPanic(t, negativeSizeCalls())
+}
+
 // negativeSizeCalls returns calls of the AES kernels with one negative size
 // each, on buffers that are otherwise large enough.
-func negativeSizeCalls() map[string]func(kern *kernels) {
+func negativeSizeCalls() map[string]panicCall {
 	ivec := new([16]byte)
 	big := make([]byte, 1<<16)
 
-	return map[string]func(kern *kernels){
-		"prgMany outLen": func(kern *kernels) {
+	return map[string]panicCall{
+		"prgMany outLen": {"", func(kern *kernels) {
 			kern.prgMany(128, ivec, big, 16, []uint32{0}, big[4096:], 64, -5, big)
-		},
-		"expandLevel count": func(kern *kernels) { kern.expandLevel(128, ivec, big[:4096], 0, -1, big) },
-		"voleRows nblocks and stride": func(kern *kernels) {
+		}},
+		"expandLevel count": {"", func(kern *kernels) { kern.expandLevel(128, ivec, big[:4096], 0, -1, big) }},
+		"voleRows nblocks and stride": {"", func(kern *kernels) {
 			kern.voleRows(128, ivec, 0, big, 16, -1, big[4096:], -5, big[8192:8192], big)
-		},
-		"voleRows nblocks": func(kern *kernels) {
+		}},
+		"voleRows nblocks": {"", func(kern *kernels) {
 			kern.voleRows(128, ivec, 0, big, 16, -1, big[4096:], 32, big[8192:], big)
-		},
-		"voleFinish stride": func(kern *kernels) { kern.voleFinish(big[:4096], -1, big[4096:8192], big) },
+		}},
+		"voleFinish stride": {"", func(kern *kernels) { kern.voleFinish(big[:4096], -1, big[4096:8192], big) }},
+	}
+}
+
+// TestKernelsRejectOverflow checks that every usable tier panics with the
+// message of its check when a product of the sizes overflows. A check that
+// multiplies caller ints lets a wrapped product pass, and an assembly kernel
+// has no slice bound to stop it. It covers the slots whose checks guard such a
+// product.
+func TestKernelsRejectOverflow(t *testing.T) {
+	t.Parallel()
+
+	testKernelsPanic(t, overflowSizeCalls())
+}
+
+// wraps returns the smallest size for which k*size overflows to a negative int,
+// whatever the width of int: the product that a check without a guard compares
+// against a length.
+func wraps(k int) int {
+	return math.MaxInt/k + 1
+}
+
+// overflowSizeCalls returns calls of the kernels whose sizes are valid one by
+// one but whose product wraps. The buffers are large enough for the sizes that
+// don't wrap, except where a call says otherwise.
+func overflowSizeCalls() map[string]panicCall {
+	ivec := new([16]byte)
+	big := make([]byte, 1<<20)
+	set := params.All[0]
+	masks := new([10][32]byte)
+	states := make([][25]uint64, 3)
+
+	const prgManyShort = "PRGMany buffer is too short"
+
+	return map[string]panicCall{
+		"prgMany keyStride": {prgManyShort, func(kern *kernels) {
+			kern.prgMany(128, ivec, big, wraps(2), []uint32{0, 1, 2}, big[4096:], 64, 16, big)
+		}},
+		"prgMany keyStride and key": {prgManyShort, func(kern *kernels) {
+			kern.prgMany(128, ivec, big, math.MaxInt, []uint32{0, 1}, big[4096:], 64, 16, big)
+		}},
+		"prgMany outStride": {prgManyShort, func(kern *kernels) {
+			kern.prgMany(128, ivec, big, 16, []uint32{0, 1, 2}, big[4096:], wraps(2), 16, big)
+		}},
+		// The check multiplies the count by 2 children of 16 bytes.
+		"expandLevel count": {"ExpandLevel nodes is too short", func(kern *kernels) {
+			kern.expandLevel(128, ivec, big[:4096], 0, wraps(32), big)
+		}},
+		// The check multiplies the blocks by 16 bytes.
+		"voleRows nblocks": {"VoleRows stride is shorter than a row", func(kern *kernels) {
+			kern.voleRows(128, ivec, 0, big, 16, wraps(16), big[4096:], 32, big[8192:], big)
+		}},
+		"voleRows seedStride": {"VoleRows seeds are too short", func(kern *kernels) {
+			kern.voleRows(128, ivec, 0, big, wraps(15), 1, big[4096:], 32, big[8192:], big)
+		}},
+		// total is too short for this stride, so a kernel that skipped the
+		// acc check would still be stopped by the total check, and the
+		// product of the acc check was never a way past it.
+		"voleRows stride": {"VoleRows acc is too short", func(kern *kernels) {
+			kern.voleRows(128, ivec, 0, big, 16, 0, big[4096:8192], wraps(12), big[8192:], big)
+		}},
+		// The checks multiply the stride by 12 and by 4. 4*wraps(2) is 2^w for an
+		// int of w bits, so both products wrap to zero.
+		"voleFinish stride": {"VoleFinish acc is too short", func(kern *kernels) {
+			kern.voleFinish(big[:4096], wraps(2), big[4096:8192], big)
+		}},
+		"absorb stride": {"data too short", func(kern *kernels) {
+			kern.absorb(136, states, big[:4096], math.MaxInt, 1, big)
+		}},
+		// The check multiplies the blocks by the rate.
+		"absorb nblocks": {"data too short", func(kern *kernels) {
+			kern.absorb(8, states[:1], big[:4096], 0, wraps(8), big)
+		}},
+		"voleHash bits": {"vole hash size mismatch", func(kern *kernels) {
+			kern.voleHash(128, math.MaxInt-3, big[:136], big[:16], nil, masks, big[:64], big)
+		}},
+		"voleHash rows": {"vole hash size mismatch", func(kern *kernels) {
+			kern.voleHash(128, wraps(16), big[:136], nil, big[:16], masks, big[:64], big)
+		}},
+		"lift stride": {"lift size mismatch", func(kern *kernels) {
+			kern.lift(set, big[:1024], wraps(set.DeltaBits-1), big, big)
+		}},
+		"gateLabels stride": {"gate labels size mismatch", func(kern *kernels) {
+			kern.gateLabels(set, big[:1024], wraps(set.DeltaBits-1), big, big)
+		}},
 	}
 }
 

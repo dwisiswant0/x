@@ -9,6 +9,8 @@ package keccak
 import (
 	"encoding/binary"
 	"math/bits"
+
+	"go.dw1.io/x/crypto/faest/internal/span" //nolint:depguard // depguard has no allowlist without a config
 )
 
 // laneBytes is the size of a lane in bytes.
@@ -160,7 +162,10 @@ func checkAbsorb(rate int, states [][25]uint64, data []byte, stride, nblocks int
 		return
 	}
 
-	if stride < 0 || len(data)-(len(states)-1)*stride < nblocks*rate {
+	// The Packed test keeps nblocks*rate within len(data), so the Strided
+	// test that follows does not overflow when it uses the product.
+	if stride < 0 || !span.Packed(len(data), nblocks, rate) ||
+		!span.Strided(len(data), len(states), stride, nblocks*rate) {
 		panic("keccak: data too short")
 	}
 }

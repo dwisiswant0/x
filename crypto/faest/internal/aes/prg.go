@@ -1,6 +1,10 @@
 package aes
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+
+	"go.dw1.io/x/crypto/faest/internal/span" //nolint:depguard // depguard has no allowlist without a config
+)
 
 const (
 	// VoleBatch is the number of seeds one VoleRows call folds: 4 times the
@@ -219,7 +223,7 @@ func checkPRGMany(lambda int, keys []byte, keyStride int, tweaks []uint32, out [
 		panic("aes: PRGMany stride is shorter than a key or an output")
 	}
 
-	if len(keys) < (count-1)*keyStride+keyLen || len(out) < (count-1)*outStride+outLen {
+	if !span.Strided(len(keys), count, keyStride, keyLen) || !span.Strided(len(out), count, outStride, outLen) {
 		panic("aes: PRGMany buffer is too short")
 	}
 }
@@ -269,7 +273,7 @@ func checkExpandLevel(lambda int, nodes []byte, count int) {
 		panic("aes: ExpandLevel negative count")
 	}
 
-	if len(nodes) < count*childrenPerNode*(lambda/byteBits) {
+	if !span.Packed(len(nodes), count, childrenPerNode*(lambda/byteBits)) {
 		panic("aes: ExpandLevel nodes is too short")
 	}
 }
@@ -372,15 +376,15 @@ func checkVoleRows(lambda int, seeds []byte, seedStride, nblocks int, acc []byte
 		panic("aes: VoleRows negative size")
 	}
 
-	if blockBytes*nblocks > stride {
+	if !span.Packed(stride, nblocks, blockBytes) {
 		panic("aes: VoleRows stride is shorter than a row")
 	}
 
-	if seedStride < keyLen || len(seeds) < (VoleBatch-1)*seedStride+keyLen {
+	if seedStride < keyLen || !span.Strided(len(seeds), VoleBatch, seedStride, keyLen) {
 		panic("aes: VoleRows seeds are too short")
 	}
 
-	if len(acc) < VoleAccRows*stride {
+	if !span.Packed(len(acc), VoleAccRows, stride) {
 		panic("aes: VoleRows acc is too short")
 	}
 
@@ -410,11 +414,11 @@ func checkVoleFinish(acc []byte, stride int, columns []byte) {
 		panic("aes: VoleFinish negative stride")
 	}
 
-	if len(acc) < VoleAccRows*stride {
+	if !span.Packed(len(acc), VoleAccRows, stride) {
 		panic("aes: VoleFinish acc is too short")
 	}
 
-	if len(columns) < voleLevels*stride {
+	if !span.Packed(len(columns), voleLevels, stride) {
 		panic("aes: VoleFinish columns is too short")
 	}
 }

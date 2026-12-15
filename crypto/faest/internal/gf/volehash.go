@@ -1,6 +1,10 @@
 package gf
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+
+	"go.dw1.io/x/crypto/faest/internal/span" //nolint:depguard // depguard has no allowlist without a config
+)
 
 const (
 	// voleOut is the number of lambda-bit words VoleHash outputs: u_tilde and
@@ -118,7 +122,11 @@ func checkVoleHash(lambdaBytes, ell int, chall1, bits, rows, out []byte) {
 		panic("gf: vole hash size mismatch")
 	}
 
-	if bits != nil && len(bits) < (ell+bitsPerByte-1)/bitsPerByte || rows != nil && len(rows) < ell*lambdaBytes {
+	// ell/bitsPerByte + min(ell%bitsPerByte, 1) is the ceiling of
+	// ell/bitsPerByte. (ell+bitsPerByte-1)/bitsPerByte would overflow for ell
+	// near the largest int.
+	if bits != nil && len(bits) < ell/bitsPerByte+min(ell%bitsPerByte, 1) ||
+		rows != nil && !span.Packed(len(rows), ell, lambdaBytes) {
 		panic("gf: vole hash size mismatch")
 	}
 }
