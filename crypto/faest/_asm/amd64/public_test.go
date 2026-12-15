@@ -149,6 +149,10 @@ func TestScratchSizes(t *testing.T) {
 	if got, want := goConst(t, "../../internal/aes/prg_amd64.go", "ScratchAESNI"), scratchAES; got != want {
 		t.Errorf("aes.ScratchAESNI = %d, the generator lays out %d", got, want)
 	}
+
+	if got, want := goConst(t, "../../internal/gf/gf_amd64.go", "ScratchPCLMUL"), max(scratchGF, scratchVH); got != want {
+		t.Errorf("gf.ScratchPCLMUL = %d, the generator lays out %d", got, want)
+	}
 }
 
 // TestGenerate runs the generator for every unit, as go generate does, and
@@ -165,6 +169,7 @@ func TestGenerate(t *testing.T) {
 
 	for unit, committed := range map[string]string{
 		"aes": "../../internal/aes/prg_amd64.s",
+		"gf":  "../../internal/gf/gf_amd64.s",
 	} {
 		t.Run(unit, func(t *testing.T) {
 			t.Parallel()

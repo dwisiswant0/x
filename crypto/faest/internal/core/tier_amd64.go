@@ -5,6 +5,7 @@ package core
 import (
 	"go.dw1.io/x/crypto/faest/internal/aes"    //nolint:depguard // depguard has no allowlist without a config
 	"go.dw1.io/x/crypto/faest/internal/cpu"    //nolint:depguard // depguard has no allowlist without a config
+	"go.dw1.io/x/crypto/faest/internal/gf"     //nolint:depguard // depguard has no allowlist without a config
 	"go.dw1.io/x/crypto/faest/internal/params" //nolint:depguard // depguard has no allowlist without a config
 )
 
@@ -21,8 +22,8 @@ var aesniKernels = &kernels{
 	voleFinish:    voleFinishGeneric,
 	absorb:        absorbGeneric,
 	permute:       permuteGeneric,
-	leafHash:      leafHashGeneric,
-	voleHash:      voleHashGeneric,
+	leafHash:      gf.LeafHashPCLMUL,
+	voleHash:      gf.VoleHashPCLMUL,
 	lift:          genericSign.lift,
 	gateLabels:    genericSign.gateLabels,
 	qsSetup:       qsSetupGeneric,
@@ -34,7 +35,7 @@ var aesniKernels = &kernels{
 // aesniScratch is the scratch that the aesni kernels need, which is the
 // widest of their own.
 func aesniScratch(*params.Params) int {
-	return aes.ScratchAESNI
+	return max(aes.ScratchAESNI, gf.ScratchPCLMUL)
 }
 
 // archTiers lists the amd64 tiers in the order libfaest picks them
