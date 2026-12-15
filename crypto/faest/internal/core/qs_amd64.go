@@ -5,6 +5,7 @@ package core
 import (
 	"encoding/binary"
 
+	"go.dw1.io/x/crypto/faest/internal/aes"    //nolint:depguard // depguard has no allowlist without a config
 	"go.dw1.io/x/crypto/faest/internal/gf"     //nolint:depguard // depguard has no allowlist without a config
 	"go.dw1.io/x/crypto/faest/internal/params" //nolint:depguard // depguard has no allowlist without a config
 )
@@ -19,6 +20,21 @@ const scratchQS = 9984
 // the generic kernels do, so a call leaves the state exactly as the generic
 // kernel does. Their wrappers do the bookkeeping on the circuit bytes in Go,
 // which costs a few XORs per byte against hundreds of field products.
+
+// qsWeights128AESNI and its siblings fill s.weight and s.r0sM, s.r1tM from the
+// points of chall2. m is at least 1.
+//
+//go:noescape
+//faest:ct
+func qsWeights128AESNI(s *qsState, chall2 []byte, m int, scratch []byte)
+
+//go:noescape
+//faest:ct
+func qsWeights192AESNI(s *qsState, chall2 []byte, m int, scratch []byte)
+
+//go:noescape
+//faest:ct
+func qsWeights256AESNI(s *qsState, chall2 []byte, m int, scratch []byte)
 
 // qsHorner128AESNI and its siblings evaluate the ell rows at the 4 points, and
 // store the results in y. ell is at least 1.
@@ -121,6 +137,34 @@ func qsSboxInv256VAESNI(
 	s *qsState, bytes *qsByte, widx *[32]uint16, n int, c *[17][4]uint64, conj *[8][8][4]uint64, scratch []byte,
 )
 
+// qsKeySched128PAESNI and its siblings absorb the constraints of the n S-boxes
+// of the key schedule, whose input bytes are keys[in[k]] and output bytes tmp[k].
+// n is at least 1.
+//
+//go:noescape
+//faest:ct
+func qsKeySched128PAESNI(s *qsState, in *[64]uint16, n int, conj *[8][8][4]uint64, scratch []byte)
+
+//go:noescape
+//faest:ct
+func qsKeySched128VAESNI(s *qsState, in *[64]uint16, n int, conj *[8][8][4]uint64, scratch []byte)
+
+//go:noescape
+//faest:ct
+func qsKeySched192PAESNI(s *qsState, in *[64]uint16, n int, conj *[8][8][4]uint64, scratch []byte)
+
+//go:noescape
+//faest:ct
+func qsKeySched192VAESNI(s *qsState, in *[64]uint16, n int, conj *[8][8][4]uint64, scratch []byte)
+
+//go:noescape
+//faest:ct
+func qsKeySched256PAESNI(s *qsState, in *[64]uint16, n int, conj *[8][8][4]uint64, scratch []byte)
+
+//go:noescape
+//faest:ct
+func qsKeySched256VAESNI(s *qsState, in *[64]uint16, n int, conj *[8][8][4]uint64, scratch []byte)
+
 // qsLinKeys128AESNI and its siblings absorb the linear constraints of the n
 // round key bytes at first, with the weights from w, into accumulator 6. n is at
 // least 1.
@@ -156,6 +200,48 @@ func qsLinEM256AESNI(s *qsState, rk *byte, w *[32]byte, n int, conj *[8][8][4]ui
 func checkScratchQS(scratch []byte) {
 	if len(scratch) < scratchQS {
 		panic("core: scratch is too short")
+	}
+}
+
+// qsSetupAESNI is qsSetupGeneric with the weights computed in assembly. The
+// rest is a few field products, which stay in Go.
+//
+//nolint:varnamelen // a port of the cited C, whose names and numbers are kept
+func qsSetupAESNI(p *params.Params, s *qsState, chall2 []byte, prove bool, scratch []byte) {
+	checkQSSetup(p, s, chall2)
+	checkScratchQS(scratch)
+
+	q := newQSMath(p, s, prove)
+	lb := p.LambdaBytes
+
+	s.acc = [8][32]byte{}
+	s.a = [7][32]byte{}
+
+	m := 1 + 2*p.SKE + p.Beta*(p.Rounds/2)*4*p.NSt //nolint:mnd // the weights of a round are those of its 4*nst bytes
+
+	switch p.Lambda {
+	case 128: //nolint:mnd // the supported field sizes
+		qsWeights128AESNI(s, chall2, m, scratch)
+	case 192: //nolint:mnd // as above
+		qsWeights192AESNI(s, chall2, m, scratch)
+	default:
+		qsWeights256AESNI(s, chall2, m, scratch)
+	}
+
+	z0 := gf.Load(p.Lambda, chall2[2*lb:])
+	z1 := gf.Elem{binary.LittleEndian.Uint64(chall2[3*lb:])}
+
+	storeElem(&s.pts[0], z0)
+	storeElem(&s.pts[1], z1)
+	storeElem(&s.pts[2], gf.Sqrt(p.Lambda, z0))
+	storeElem(&s.pts[3], gf.Sqrt(p.Lambda, z1))
+
+	if !prove {
+		pw := gf.Elem{1}
+		for i := range s.deltaPow {
+			storeElem(&s.deltaPow[i], pw)
+			pw = q.mul(pw, q.delta)
+		}
 	}
 }
 
@@ -310,6 +396,114 @@ func sboxInv(p *params.Params, s *qsState, widx *[32]uint16, n int, prove bool, 
 		qsSboxInv256PAESNI(s, &s.shifted[0], widx, n, c, conj, scratch)
 	default:
 		qsSboxInv256VAESNI(s, &s.shifted[0], widx, n, c, conj, scratch)
+	}
+}
+
+// qsKeyScheduleAESNI is qsKeyScheduleGeneric with the constraints of the
+// S-boxes in assembly.
+//
+//nolint:varnamelen // a port of the cited C, whose names and numbers are kept
+func qsKeyScheduleAESNI(p *params.Params, s *qsState, rows, w []byte, prove bool, scratch []byte) {
+	checkQSKeySchedule(p, s, rows, w, prove)
+	checkScratchQS(scratch)
+
+	q := newQSMath(p, s, prove)
+
+	expandKeys(&q, p, s, rows, w)
+
+	in := scheduleSboxes(&q, p, s)
+	_, conj, _ := qsConstants(p)
+
+	qsKeySchedKernel(p, s, &in, conj, prove, scratch)
+}
+
+// expandKeys loads the key bytes that the schedule takes from the witness, and
+// derives the others by XOR.
+//
+//nolint:varnamelen // a port of the cited C, whose names and numbers are kept
+func expandKeys(q *qsMath, p *params.Params, s *qsState, rows, w []byte) {
+	lb, nk := p.LambdaBytes, p.NK
+
+	for i := range lb {
+		q.qbLoad(&s.keys[i], rows, w, i)
+	}
+
+	from := lb
+
+	for word := nk; word < 4*(p.Rounds+1); word++ {
+		if aes.KSSubWord(word%nk, nk) {
+			for i := range 4 {
+				q.qbLoad(&s.keys[4*word+i], rows, w, from+i)
+			}
+
+			from += 4
+		} else {
+			for i := range 4 {
+				qbXor(&s.keys[4*word+i], &s.keys[4*(word-nk)+i], &s.keys[4*(word-1)+i])
+			}
+		}
+	}
+}
+
+// scheduleSboxes sets tmp[n], the input of the S-box of schedule byte n before
+// the affine map is undone, and returns in[n], the key byte that the S-box is
+// applied to.
+//
+//nolint:varnamelen // a port of the cited C, whose names and numbers are kept
+func scheduleSboxes(q *qsMath, p *params.Params, s *qsState) [64]uint16 {
+	nk := p.NK
+
+	var in [64]uint16
+
+	rcon := byte(1)
+	n := 0
+
+	for word := nk; n < p.SKE; word++ {
+		col := word % nk
+		if !aes.KSSubWord(col, nk) {
+			continue
+		}
+
+		for r := range 4 {
+			qbXor(&s.tmp[n], &s.keys[4*word+r], &s.keys[4*(word-nk)+r])
+
+			if r == 0 && col == 0 {
+				q.qbXorConst(&s.tmp[n], &s.tmp[n], rcon)
+				rcon = xtime(rcon)
+			}
+
+			if col == 0 {
+				in[n] = uint16(4*(word-1) + (r+1)%4) //nolint:gosec // an index of the 240 key bytes
+			} else {
+				in[n] = uint16(4*(word-1) + r) //nolint:gosec // as above
+			}
+
+			n++
+		}
+	}
+
+	return in
+}
+
+// qsKeySchedKernel calls the kernel of the set for the prover or the verifier.
+//
+//nolint:varnamelen // a port of the cited C, whose names and numbers are kept
+func qsKeySchedKernel(
+	set *params.Params, s *qsState, in *[64]uint16, conj *[8][8][4]uint64, prove bool, scratch []byte,
+) {
+	switch {
+	case set.Lambda == 128 && prove:
+		qsKeySched128PAESNI(s, in, set.SKE, conj, scratch)
+	case set.Lambda == 128: //nolint:mnd // the supported field sizes
+		qsKeySched128VAESNI(s, in, set.SKE, conj, scratch)
+	case set.Lambda == 192 && prove:
+		qsKeySched192PAESNI(s, in, set.SKE, conj, scratch)
+	case set.Lambda == 192: //nolint:mnd // as above
+		qsKeySched192VAESNI(s, in, set.SKE, conj, scratch)
+	case prove:
+		qsKeySched256PAESNI(s, in, set.SKE, conj, scratch)
+	default:
+		qsKeySched256VAESNI(s, in, set.SKE, conj, scratch)
 	}
 }
 

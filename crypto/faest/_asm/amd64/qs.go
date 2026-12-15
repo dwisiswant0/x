@@ -21,6 +21,7 @@ func genQS() {
 	polys := newPolys()
 
 	for _, lambda := range []int{128, 192, 256} {
+		genQSWeights(lambda, polys)
 		genQSHorner(lambda, polys)
 		genLinKeys(lambda, polys)
 		genLinEM(lambda, polys)
@@ -28,6 +29,7 @@ func genQS() {
 		for _, prove := range []bool{true, false} {
 			genSboxFwd(lambda, prove, polys)
 			genSboxInv(lambda, prove, polys)
+			genKeySched(lambda, prove, polys)
 		}
 	}
 }
@@ -46,6 +48,87 @@ func stateMem(sp GPVirtual, field string) Mem {
 	}
 
 	panic("qsState." + field + " has no first byte")
+}
+
+// stateBytes returns the address of the first byte of an array of qsByte in the
+// qsState that sp points at.
+func stateBytes(sp GPVirtual, field string) Mem {
+	c := Param("s").Dereference(sp).Field(field).Index(0).Field("t").Index(0).Index(0)
+
+	b, err := c.Resolve()
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	return b.Addr
+}
+
+// genQSWeights emits qsWeights<lambda>AESNI. It stores the weight of
+// constraint M-1-e, r0*s^e + r1*t^e, for e < M, and r0*s^M and r1*t^M after
+// them (qs_weights, qs.h:776-795).
+func genQSWeights(lambda int, polys [2]Mem) {
+	name := fmt.Sprintf("qsWeights%dAESNI", lambda)
+	Implement(name)
+	Attributes(NOSPLIT)
+
+	scr := loadGP(Param("scratch").Base())
+	sp := loadGP(Param("s"))
+	chall2 := loadGP(Param("chall2").Base())
+	m := loadGP(Param("m"))
+	lb := lambda / 8
+
+	kz0, kz1 := fk{at: at(scr, 0)}, fk{at: at(scr, fkSize)}
+
+	r0 := loadExact(lambda, at(chall2, 0))
+	r1 := loadExact(lambda, at(chall2, lb))
+	fkPrepare(lambda, loadExact(lambda, at(chall2, 2*lb)), kz0)
+
+	z1 := fv{lo: XMM(), hi: nil}
+	VMOVQ(at(chall2, 3*lb), z1.lo)
+
+	if lambda > 128 {
+		z1.hi = zeroV()
+	}
+
+	fkPrepare(lambda, z1, kz1)
+
+	// r0 and r1 are carried round the loop, so their registers are fixed.
+	r0, r1 = copyFv(lambda, r0), copyFv(lambda, r1)
+
+	cur, count := GP64(), GP64()
+	LEAQ(stateMem(sp, "weight"), cur)
+	MOVQ(m, count)
+	SHLQ(Imm(5), m)
+	ADDQ(m, cur)
+	SUBQ(imm32(32), cur)
+
+	loop := name + "_loop"
+	Label(loop)
+
+	storeFull(lambda, xorFv(lambda, r0, r1), at(cur, 0))
+	assignFv(lambda, r0, mulFv(lambda, r0, kz0, polys[0], polys[1]))
+	assignFv(lambda, r1, mulFv(lambda, r1, kz1, polys[0], polys[1]))
+	SUBQ(imm32(32), cur)
+	DECQ(count)
+	jcc(JNZ, loop, "the number of constraints is public")
+
+	storeFull(lambda, r0, stateMem(sp, "r0sM"))
+	storeFull(lambda, r1, stateMem(sp, "r1tM"))
+
+	RET()
+}
+
+// copyFv returns new registers that hold a.
+func copyFv(lambda int, a fv) fv {
+	r := fv{lo: XMM(), hi: nil}
+	VMOVDQA(a.lo, r.lo)
+
+	if lambda > 128 {
+		r.hi = XMM()
+		VMOVDQA(a.hi, r.hi)
+	}
+
+	return r
 }
 
 // genQSHorner emits qsHorner<lambda>AESNI: the evaluation of the ell rows at
@@ -742,6 +825,101 @@ func (g *qsGen) liftOne(tag func(int) fv, j int, conjK [2][8]fk, conj GPVirtual,
 	}
 
 	return r
+}
+
+// keySchedSbox absorbs the constraints of one S-box of the key schedule: the
+// input byte at xp and the output byte at yp, with the weights at wp.
+func (g *qsGen) keySchedSbox(xp, yp, wp, conj GPVirtual, conjK [2][8]fk, kwa, kwb fk) {
+	prove, lambda := g.prove, g.lambda
+
+	if prove {
+		v := GP32()
+		MOVBLZX(at(xp, 256), v)
+		g.masks(v)
+	}
+
+	x1 := g.liftOne(g.memTags(xp), 0, conjK, conj, prove)
+	x2 := g.liftOne(g.memTags(xp), 1, conjK, conj, prove)
+
+	ys := g.affine(g.memTags(yp), stateMem(g.sp, "delta"))
+
+	if prove {
+		v := GP32()
+		MOVBLZX(at(yp, 256), v)
+		g.masks(affineValue(v))
+	}
+
+	y1 := g.liftOne(g.slotTags(ys), 0, conjK, conj, prove)
+	y2 := g.liftOne(g.slotTags(ys), 1, conjK, conj, prove)
+
+	fkPrepare(lambda, loadFull(lambda, at(wp, 0)), kwa)
+	fkPrepare(lambda, loadFull(lambda, at(wp, 32)), kwb)
+
+	a := g.polyMul(x2, 1, y1, 1, 1)
+	b := g.polyMul(x1, 1, y2, 1, 1)
+
+	lin := func(p qpoly, t qpoly) int {
+		if prove {
+			return g.addS(p[1], t[0])
+		}
+
+		return t[0]
+	}
+
+	g.absorb(5, a[0], kwa)
+	g.absorb(6, lin(a, x1), kwa)
+	g.absorb(5, b[0], kwb)
+	g.absorb(6, lin(b, y1), kwb)
+}
+
+// genKeySched emits qsKeySched<lambda><P|V>AESNI: the constraints of the n
+// S-boxes of the key schedule (qs_key_schedule, qs.h:568-620). The input of
+// S-box k is the byte keys[in[k]], and its output tmp[k].
+func genKeySched(lambda int, prove bool, polys [2]Mem) {
+	name := kernelName("qsKeySched", lambda, prove)
+	g := openQS(name, lambda, prove, polys)
+	in := loadGP(Param("in"))
+	count := loadGP(Param("n"))
+	conj := loadGP(Param("conj"))
+
+	keys, yp, wp := GP64(), GP64(), GP64()
+	LEAQ(stateBytes(g.sp, "keys"), keys)
+	LEAQ(stateBytes(g.sp, "tmp"), yp)
+	LEAQ(stateMem(g.sp, "weight").Offset(32), wp)
+
+	var conjK [2][8]fk
+
+	for j := range conjK {
+		for b := 1; b < 8; b++ {
+			conjK[j][b] = g.constFk(conj, 32*(8*j+b))
+		}
+	}
+
+	kwa, kwb := g.fkSlot(), g.fkSlot()
+	zeroes := []int{5, 6}
+	g.zeroAcc(zeroes...)
+
+	loop := name + "_loop"
+	Label(loop)
+
+	xp := GP64()
+	MOVWQZX(at(in, 0), xp)
+	IMUL3Q(imm32(257), xp, xp)
+	ADDQ(keys, xp)
+
+	g.keySchedSbox(xp, yp, wp, conj, conjK, kwa, kwb)
+
+	ADDQ(imm32(2), in)
+	ADDQ(imm32(257), yp)
+	ADDQ(imm32(64), wp)
+	DECQ(count)
+	jcc(JNZ, loop, "the number of S-boxes is public")
+
+	for _, j := range zeroes {
+		g.flush(j)
+	}
+
+	RET()
 }
 
 // genLinKeys emits qsLinKeys<lambda>AESNI: for the n bytes at first, the sum

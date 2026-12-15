@@ -26,9 +26,9 @@ var aesniKernels = &kernels{
 	voleHash:      gf.VoleHashPCLMUL,
 	lift:          genericSign.lift,
 	gateLabels:    genericSign.gateLabels,
-	qsSetup:       qsSetupGeneric,
+	qsSetup:       qsSetupAESNI,
 	qsHorner:      qsHornerAESNI,
-	qsKeySchedule: qsKeyScheduleGeneric,
+	qsKeySchedule: qsKeyScheduleAESNI,
 	qsRound:       qsRoundAESNI,
 }
 
