@@ -715,6 +715,54 @@ func (q *qsMath) keyLin(prod, lin *qpoly) gf.Elem {
 	return lin[0]
 }
 
+// addRoundKey sets dst to a plus the round key byte idx, which is a witness byte
+// for an AES set and a public byte for an EM set.
+func (q *qsMath) addRoundKey(dst, a *qsByte, idx int) {
+	if q.p.EM {
+		q.qbXorConst(dst, a, q.s.rkBytes[idx])
+	} else {
+		qbXor(dst, a, &q.s.keys[idx])
+	}
+}
+
+// mixColumns sets the state of round r+1 to the MixColumns of the shifted bytes
+// of round r, plus the round key. It is the last loop of qsRoundGeneric
+// (qs.h:649-772).
+//
+//nolint:mnd,varnamelen // a port of the cited C, whose names and numbers are kept
+func (q *qsMath) mixColumns(r int) {
+	s := q.s
+	nst := q.p.NSt
+	bl := 4 * nst //nolint:mnd // a word is 4 bytes
+
+	for c := range nst {
+		a := s.shifted[4*c : 4*c+4]
+
+		var (
+			dbl [4]qsByte
+			sum qsByte
+			t   qsByte
+		)
+
+		for row := range dbl {
+			qbXtime(&dbl[row], &a[row])
+		}
+
+		qbXor(&sum, &a[0], &a[1])
+		qbXor(&sum, &sum, &a[2])
+		qbXor(&sum, &sum, &a[3])
+
+		for row := range 4 {
+			next := &s.state[4*c+row]
+
+			qbXor(&t, &a[row], &sum)
+			qbXor(&t, &t, &dbl[row])
+			qbXor(next, &t, &dbl[(row+1)%4])
+			q.addRoundKey(next, next, (2*r+2)*bl+4*c+row)
+		}
+	}
+}
+
 // qsRoundGeneric absorbs the constraints of round r of block b of the
 // encryption, and sets up the block at round 0 (qs.h:649-772, 907-915 and
 // 939-944). The state, shifted and in and out bytes persist in s from round to
@@ -741,19 +789,11 @@ func qsRoundGeneric(
 	first := (p.LKE + b*p.LEnc) / 8 //nolint:mnd // bits to bytes
 	k0 := kbase + r*bl
 
-	addRoundKey := func(dst, a *qsByte, idx int) {
-		if p.EM {
-			q.qbXorConst(dst, a, s.rkBytes[idx])
-		} else {
-			qbXor(dst, a, &s.keys[idx])
-		}
-	}
-
 	if r == 0 {
 		q.setupBlock(rows, w, owfIn, owfOut, b)
 
 		for i := range bl {
-			addRoundKey(&s.state[i], &s.in[i], i)
+			q.addRoundKey(&s.state[i], &s.in[i], i)
 		}
 	}
 
@@ -808,7 +848,7 @@ func qsRoundGeneric(
 
 	for i := range bl {
 		if r == p.Rounds/2-1 {
-			addRoundKey(&s.shifted[i], &s.out[i], p.Rounds*bl+i)
+			q.addRoundKey(&s.shifted[i], &s.out[i], p.Rounds*bl+i)
 		} else {
 			q.qbLoad(&s.shifted[i], rows, w, first+r*bl+i)
 		}
@@ -825,32 +865,7 @@ func qsRoundGeneric(
 	}
 
 	if r != p.Rounds/2-1 {
-		for c := range nst {
-			a := s.shifted[4*c : 4*c+4]
-
-			var (
-				dbl [4]qsByte
-				sum qsByte
-				t   qsByte
-			)
-
-			for row := range dbl {
-				qbXtime(&dbl[row], &a[row])
-			}
-
-			qbXor(&sum, &a[0], &a[1])
-			qbXor(&sum, &sum, &a[2])
-			qbXor(&sum, &sum, &a[3])
-
-			for row := range 4 {
-				next := &s.state[4*c+row]
-
-				qbXor(&t, &a[row], &sum)
-				qbXor(&t, &t, &dbl[row])
-				qbXor(next, &t, &dbl[(row+1)%4])
-				addRoundKey(next, next, (2*r+2)*bl+4*c+row)
-			}
-		}
+		q.mixColumns(r)
 	}
 
 	q.finish()
