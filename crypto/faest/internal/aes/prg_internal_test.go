@@ -501,6 +501,50 @@ func FuzzPRGMany(f *testing.F) {
 	})
 }
 
+// TestKernelNegativeSizes checks that the kernels reject a negative count,
+// length or stride by name. A negative size passes every comparison against a
+// buffer length, and an assembly kernel has no slice bound to stop it.
+func TestKernelNegativeSizes(t *testing.T) {
+	t.Parallel()
+
+	const lambda, keyLen = 128, 16
+
+	ivec := new([16]byte)
+	big := make([]byte, 4096)
+
+	cases := []struct {
+		name string
+		want string // a substring of the kernel's own panic message
+		call func(impl kernels)
+	}{
+		{"PRGMany outLen", "PRGMany negative size", func(impl kernels) {
+			impl.prgMany(lambda, ivec, big, keyLen, []uint32{0}, big[2048:], 64, -5)
+		}},
+		{"ExpandLevel count", "ExpandLevel negative count", func(impl kernels) {
+			impl.expandLevel(lambda, ivec, big, 0, -1)
+		}},
+		{"VoleRows nblocks and stride", "VoleRows negative size", func(impl kernels) {
+			impl.voleRows(lambda, ivec, 0, big, keyLen, -1, big[1024:], -5, big[3072:3072])
+		}},
+		{"VoleRows nblocks", "VoleRows negative size", func(impl kernels) {
+			impl.voleRows(lambda, ivec, 0, big, keyLen, -1, big[1024:], 32, big[3072:])
+		}},
+		{"VoleFinish stride", "VoleFinish negative stride", func(kernels) {
+			VoleFinish(big, -1, big[1024:])
+		}},
+	}
+
+	for _, impl := range impls {
+		for _, tc := range cases {
+			t.Run(impl.name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				mustPanic(t, tc.want, func() { tc.call(impl) })
+			})
+		}
+	}
+}
+
 // mustPanic fails the test unless call panics with a message that contains
 // want. Checking the message proves that the kernel's own check fired, and not
 // an index error further in.

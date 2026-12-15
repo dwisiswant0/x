@@ -141,10 +141,10 @@ func counterBlock(ivec *[blockBytes]byte, tweak uint32) [blockWords]uint32 {
 // Key q is at keys[q*keyStride:] and uses tweaks[q]. Its first outLen bytes of
 // keystream go to out[q*outStride:]. out must not overlap keys.
 //
-// lambda is 128, 192 or 256. PRGMany panics for any other lambda; for more
-// than one key with keyStride below lambda/8 or outStride below outLen, where
-// the keys or the outputs would overlap; and for keys or out too short for the
-// strides.
+// lambda is 128, 192 or 256. PRGMany panics for any other lambda; for a
+// negative outLen; for more than one key with keyStride below lambda/8 or
+// outStride below outLen, where the keys or the outputs would overlap; and for
+// keys or out too short for the strides.
 //
 // It ports prg_many (src/faest/soft.c:155-164), prg_impl
 // (src/faest/soft.c:9-46) and, for the layout, fast_prg_many_impl
@@ -193,8 +193,9 @@ func prgMany(
 	}
 }
 
-// checkPRGMany panics if lambda is unsupported, or if the strides or buffers of
-// PRGMany are too small for len(tweaks) keys. It does nothing more for no keys.
+// checkPRGMany panics if lambda is unsupported, if outLen is negative, or if
+// the strides or buffers of PRGMany are too small for len(tweaks) keys. It does
+// nothing more for no keys.
 func checkPRGMany(lambda int, keys []byte, keyStride int, tweaks []uint32, out []byte, outStride, outLen int) {
 	checkLambda(lambda)
 
@@ -203,6 +204,12 @@ func checkPRGMany(lambda int, keys []byte, keyStride int, tweaks []uint32, out [
 
 	if count == 0 {
 		return
+	}
+
+	// A negative size passes every comparison below, and an assembly kernel
+	// has no slice bound to stop it.
+	if outLen < 0 {
+		panic("aes: PRGMany negative size")
 	}
 
 	// One key leaves no neighbor to overlap, so the strides only matter from
@@ -222,8 +229,8 @@ func checkPRGMany(lambda int, keys []byte, keyStride int, tweaks []uint32, out [
 // The children of the q-th node are the 2*lb bytes of keystream of its key
 // with tweak first+q, where lb is lambda/8. They replace nodes[2*q*lb:(2*q+2)*lb].
 // nodes must hold at least 2*count*lb bytes, and nothing beyond them is
-// touched. ExpandLevel panics if it holds fewer or lambda is not 128, 192 or
-// 256.
+// touched. ExpandLevel panics if it holds fewer, count is negative, or lambda
+// is not 128, 192 or 256.
 //
 // Going from the last node to the first means that every parent is read before
 // its children overwrite it: the children of node q start at 2q*lb, which is
@@ -253,10 +260,14 @@ func expandLevel(vartime bool, lambda int, ivec *[16]byte, nodes []byte, first u
 	}
 }
 
-// checkExpandLevel panics if lambda is unsupported or nodes is too short for
-// count nodes and their children.
+// checkExpandLevel panics if lambda is unsupported, count is negative, or nodes
+// is too short for count nodes and their children.
 func checkExpandLevel(lambda int, nodes []byte, count int) {
 	checkLambda(lambda)
+
+	if count < 0 {
+		panic("aes: ExpandLevel negative count")
+	}
 
 	if len(nodes) < count*childrenPerNode*(lambda/byteBits) {
 		panic("aes: ExpandLevel nodes is too short")
@@ -278,8 +289,9 @@ func checkExpandLevel(lambda int, nodes []byte, count int) {
 // alone. The caller zeroes acc before the first batch of a vector, and
 // VoleFinish reads it after the last. stride must be at least 16*nblocks,
 // seedStride at least lambda/8. VoleRows panics unless lambda is 128, 192 or
-// 256, and for a stride below those, a seeds or total buffer too short for the
-// strides, or an acc of fewer than VoleAccRows*stride bytes.
+// 256, and for a negative nblocks or stride, a stride below those, a seeds or
+// total buffer too short for the strides, or an acc of fewer than
+// VoleAccRows*stride bytes.
 //
 // It ports leaf_vole with fold_group of the one-lane tier
 // (src/faest/fast/leaves.h:224-259, src/faest/fast/one_lane.h:29-41). That
@@ -349,12 +361,16 @@ func voleRows(
 	}
 }
 
-// checkVoleRows panics if lambda is unsupported, or if the strides or buffers of
-// VoleRows are too small.
+// checkVoleRows panics if lambda is unsupported, nblocks or stride is
+// negative, or the strides or buffers of VoleRows are too small.
 func checkVoleRows(lambda int, seeds []byte, seedStride, nblocks int, acc []byte, stride int, total []byte) {
 	checkLambda(lambda)
 
 	keyLen := lambda / byteBits
+
+	if nblocks < 0 || stride < 0 {
+		panic("aes: VoleRows negative size")
+	}
 
 	if blockBytes*nblocks > stride {
 		panic("aes: VoleRows stride is shorter than a row")
@@ -376,8 +392,8 @@ func checkVoleRows(lambda int, seeds []byte, seedStride, nblocks int, acc []byte
 // VoleFinish stores the columns of levels 0 to 3 of a vector, each of stride
 // bytes, to columns[k*stride:] for k = 0..3. It reads the acc that VoleRows of
 // the same implementation built, and replaces what columns held. It panics if
-// acc holds fewer than VoleAccRows*stride bytes, as VoleRows requires, or
-// columns fewer than 4*stride.
+// stride is negative, acc holds fewer than VoleAccRows*stride bytes, as
+// VoleRows requires, or columns fewer than 4*stride.
 //
 // It ports leaf_finish with fold_finish (src/faest/fast/leaves.h:261-277,
 // src/faest/fast/one_lane.h:43-47).
@@ -387,8 +403,13 @@ func VoleFinish(acc []byte, stride int, columns []byte) {
 	copy(columns[:voleLevels*stride], acc[:voleLevels*stride])
 }
 
-// checkVoleFinish panics if acc or columns is too short for stride.
+// checkVoleFinish panics if stride is negative or acc or columns is too short
+// for it.
 func checkVoleFinish(acc []byte, stride int, columns []byte) {
+	if stride < 0 {
+		panic("aes: VoleFinish negative stride")
+	}
+
 	if len(acc) < VoleAccRows*stride {
 		panic("aes: VoleFinish acc is too short")
 	}

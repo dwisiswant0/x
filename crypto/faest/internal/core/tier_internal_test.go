@@ -175,6 +175,57 @@ func TestNewWorkScratch(t *testing.T) {
 	}
 }
 
+// TestKernelsRejectNegative checks that every usable tier's AES kernels panic
+// on a negative count, length or stride. A negative size passes a comparison
+// against a buffer length, and an assembly kernel has no slice bound to stop
+// it, so the check helpers must reject it.
+func TestKernelsRejectNegative(t *testing.T) {
+	t.Parallel()
+
+	for _, tier := range Tiers() {
+		if !tier.Usable() {
+			continue
+		}
+
+		for table, kern := range map[string]*kernels{"sign": tier.sign, "verify": tier.verify} {
+			for name, call := range negativeSizeCalls() {
+				t.Run(tier.Name+"/"+table+"/"+name, func(t *testing.T) {
+					t.Parallel()
+
+					defer func() {
+						if recover() == nil {
+							t.Error("no panic")
+						}
+					}()
+
+					call(kern)
+				})
+			}
+		}
+	}
+}
+
+// negativeSizeCalls returns calls of the AES kernels with one negative size
+// each, on buffers that are otherwise large enough.
+func negativeSizeCalls() map[string]func(kern *kernels) {
+	ivec := new([16]byte)
+	big := make([]byte, 1<<16)
+
+	return map[string]func(kern *kernels){
+		"prgMany outLen": func(kern *kernels) {
+			kern.prgMany(128, ivec, big, 16, []uint32{0}, big[4096:], 64, -5, big)
+		},
+		"expandLevel count": func(kern *kernels) { kern.expandLevel(128, ivec, big[:4096], 0, -1, big) },
+		"voleRows nblocks and stride": func(kern *kernels) {
+			kern.voleRows(128, ivec, 0, big, 16, -1, big[4096:], -5, big[8192:8192], big)
+		},
+		"voleRows nblocks": func(kern *kernels) {
+			kern.voleRows(128, ivec, 0, big, 16, -1, big[4096:], 32, big[8192:], big)
+		},
+		"voleFinish stride": func(kern *kernels) { kern.voleFinish(big[:4096], -1, big[4096:8192], big) },
+	}
+}
+
 // TestSizePanics checks that Sign and Verify refuse buffers of the wrong size,
 // and Sign an invalid key, instead of reading or writing out of bounds.
 //
