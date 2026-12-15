@@ -341,6 +341,33 @@ func newPolys() [2]Mem {
 	return m
 }
 
+// storeFull writes the 32 bytes of a field element, with zeros above lambda
+// bits: a is zero there, except that 128 bits have no hi.
+func storeFull(lambda int, a fv, dst Mem) {
+	VMOVDQU(a.lo, dst)
+
+	if lambda == 128 {
+		z := zeroV()
+		VMOVDQU(z, dst.Offset(16))
+
+		return
+	}
+
+	VMOVDQU(a.hi, dst.Offset(16))
+}
+
+// loadFull reads the 32 bytes of a field element that storeFull wrote, or the
+// tags of a circuit byte, which are zero above lambda bits.
+func loadFull(lambda int, src Mem) fv {
+	a := fv{lo: load(src), hi: nil}
+
+	if lambda > 128 {
+		a.hi = load(src.Offset(16))
+	}
+
+	return a
+}
+
 // xorFv returns a^b.
 func xorFv(lambda int, a, b fv) fv {
 	r := fv{lo: XMM(), hi: nil}

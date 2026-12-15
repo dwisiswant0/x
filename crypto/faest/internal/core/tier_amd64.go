@@ -27,15 +27,15 @@ var aesniKernels = &kernels{
 	lift:          genericSign.lift,
 	gateLabels:    genericSign.gateLabels,
 	qsSetup:       qsSetupGeneric,
-	qsHorner:      qsHornerGeneric,
+	qsHorner:      qsHornerAESNI,
 	qsKeySchedule: qsKeyScheduleGeneric,
-	qsRound:       qsRoundGeneric,
+	qsRound:       qsRoundAESNI,
 }
 
 // aesniScratch is the scratch that the aesni kernels need, which is the
 // widest of their own.
 func aesniScratch(*params.Params) int {
-	return max(aes.ScratchAESNI, gf.ScratchPCLMUL)
+	return max(aes.ScratchAESNI, gf.ScratchPCLMUL, scratchQS)
 }
 
 // archTiers lists the amd64 tiers in the order libfaest picks them

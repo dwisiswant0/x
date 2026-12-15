@@ -15,6 +15,7 @@ package main
 
 //go:generate go run . -unit aes -out ../../internal/aes/prg_amd64.s
 //go:generate go run . -unit gf -out ../../internal/gf/gf_amd64.s
+//go:generate go run . -unit core -out ../../internal/core/qs_amd64.s
 
 import (
 	"flag"
@@ -39,8 +40,9 @@ var units = map[string]struct {
 	pkg string
 	gen func()
 }{
-	"aes": {pkg: "aes", gen: genAES},
-	"gf":  {pkg: "gf", gen: genGF},
+	"aes":  {pkg: "aes", gen: genAES},
+	"gf":   {pkg: "gf", gen: genGF},
+	"core": {pkg: "core", gen: genQS},
 }
 
 // allowedISAs is the instruction-set allowlist of the aesni tier. It comes
@@ -51,7 +53,7 @@ func allowedISAs() []string {
 }
 
 func main() {
-	unit := flag.String("unit", "", "the unit to generate: aes")
+	unit := flag.String("unit", "", "the unit to generate, as in the go:generate lines")
 
 	flag.Parse()
 
