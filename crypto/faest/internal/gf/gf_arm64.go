@@ -4,9 +4,9 @@ package gf
 
 // ScratchNEON is the scratch of VoleHashNEON: for each of the five Horner
 // streams, the powers of its point as elements and as the operand form of the
-// multiplication, and its accumulator (1056 bytes), and then three blocks of
-// eight staged elements (768 bytes).
-const ScratchNEON = voleStreams*streamBytes + 3*blockLen*fieldSlot
+// multiplication, and its accumulator (1056 bytes), and then stagedBlocks
+// blocks of eight staged elements (512 bytes).
+const ScratchNEON = voleStreams*streamBytes + stagedBlocks*blockLen*fieldSlot
 
 // LeafHashNEON is LeafHash on the PMULL instructions of Advanced SIMD. It keeps
 // everything in registers, so it takes no scratch, and its contract and panics
@@ -58,7 +58,7 @@ func leafHash256NEON(uhash *[96]byte, x, out []byte, n int)
 // Of the n = ell+6 elements, the first block is padded with zeros at the front,
 // so that the blocks end at the last element. The blocks that lie entirely in
 // the bits or rows go to the kernel as they are; the first, if it is padded,
-// and the last two, which hold masks, are staged: every element in a 32-byte
+// and the last, which holds the masks, are staged: every element in a 32-byte
 // slot, zero past lambda/8 bytes. A staged bit is the element 0 or 1, written
 // without a branch.
 func VoleHashNEON(
@@ -88,12 +88,17 @@ func VoleHashNEON(
 	voleHashKernel(lambda, bits != nil)(chall1, data, masks, out, scratch, plan.head, plan.pure, plan.tail, shift)
 }
 
-// blockLen is the elements of a Horner block, and fieldSlot the size of a
-// staged element.
+// blockLen is the elements of a Horner block, fieldSlot the size of a staged
+// element, and stagedBlocks the most blocks that are staged.
+//
+// The lead zeros pad the ell elements and the 6 masks to whole blocks, so lead
+// plus ell is 2 mod 8: the masks fill the last block, with 2 elements before
+// them. That block and the first one, if the zeros pad it, are the staged ones.
 const (
-	blockLen    = 8
-	fieldSlot   = 32
-	streamBytes = 1056
+	blockLen     = 8
+	fieldSlot    = 32
+	streamBytes  = 1056
+	stagedBlocks = 2
 )
 
 // voleHashPlan splits the blocks of a VoleHash of ell elements into the staged
@@ -130,7 +135,7 @@ func (plan voleHashPlan) stage(stage []byte, lambdaBytes int, bits, rows []byte,
 
 	slot := stage
 
-	blocks := make([]int, 0, 3) //nolint:mnd // a head block and two tail blocks
+	blocks := make([]int, 0, stagedBlocks)
 	for block := range plan.head {
 		blocks = append(blocks, block)
 	}

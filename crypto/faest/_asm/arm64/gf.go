@@ -7,17 +7,16 @@ import "fmt"
 // (fast/leaves.h:49-123), and voleHash the Horner evaluation of vole_hash_impl
 // (fast/universal.h:68-228), with one lane.
 
-// Scratch of voleHash: five stream records, then three staged blocks of eight
+// Scratch of voleHash: five stream records, then two staged blocks of eight
 // 32-byte elements. A record holds the powers 0 to 7 of the stream's point as
 // field elements, the powers 1 to 8 as fk, and the accumulator.
 const (
-	recSize    = 8*fvBytes + 8*fkBytes + fvBytes
-	recFV      = 0
-	recFK      = 8 * fvBytes
-	recAcc     = recFK + 8*fkBytes
-	stageOff   = 5 * recSize
-	stageBytes = 3 * 8 * fvBytes
-	streams    = 5
+	recSize  = 8*fvBytes + 8*fkBytes + fvBytes
+	recFV    = 0
+	recFK    = 8 * fvBytes
+	recAcc   = recFK + 8*fkBytes
+	stageOff = 5 * recSize
+	streams  = 5
 )
 
 // gfGen emits the kernels of internal/gf for one field size.
