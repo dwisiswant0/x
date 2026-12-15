@@ -13,21 +13,23 @@ import (
 	xcpu "golang.org/x/sys/cpu" //nolint:depguard // depguard has no allowlist without a config
 )
 
-// childEnv makes the test binary print the tier predicate and exit, which
-// TestGODEBUGDisablesTier uses to read the predicate under another GODEBUG.
+// childEnv makes the test binary print the predicate of the tier that it names
+// and exit, which TestGODEBUGDisablesTier uses to read the predicate under
+// another GODEBUG.
 const childEnv = "FAEST_CPU_TEST_CHILD"
 
 // Tier names, as libfaest spells them.
 const (
-	tierAESNI   = "aesni"
-	tierNEONAES = "neon_aes"
+	tierAESNI    = "aesni"
+	tierNEONAES  = "neon_aes"
+	tierNEONSHA3 = "neon_sha3"
 )
 
 func TestMain(m *testing.M) {
 	if os.Getenv(childEnv) != "" {
-		set, _ := archSet()
+		sets, _ := archSets()
 
-		_, err := fmt.Fprintf(os.Stdout, "usable=%t\n", set.Usable())
+		_, err := fmt.Fprintf(os.Stdout, "usable=%t\n", sets[os.Getenv(childEnv)].Usable())
 		if err != nil {
 			os.Exit(1)
 		}
@@ -38,19 +40,17 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// archSet returns the tier set for the running architecture. It reports false
-// where no accelerated tier exists.
-func archSet() (Set, bool) {
-	var none Set
-
+// archSets returns the tier sets of the running architecture by tier name. It
+// reports false where no accelerated tier exists.
+func archSets() (map[string]Set, bool) {
 	switch runtime.GOARCH {
 	case "amd64":
-		return AESNI(), true
+		return map[string]Set{tierAESNI: AESNI()}, true
 	case "arm64":
-		return NEONAES(), true
+		return map[string]Set{tierNEONAES: NEONAES(), tierNEONSHA3: NEONSHA3()}, true
 	}
 
-	return none, false
+	return nil, false
 }
 
 func TestUsableMatchesXSys(t *testing.T) {
@@ -66,6 +66,7 @@ func TestUsableMatchesXSys(t *testing.T) {
 			xcpu.X86.HasAES && xcpu.X86.HasPCLMULQDQ && xcpu.X86.HasBMI2 && xcpu.X86.HasPOPCNT && xcpu.X86.HasAVX2,
 		},
 		{tierNEONAES, NEONAES(), xcpu.ARM64.HasAES && xcpu.ARM64.HasPMULL},
+		{tierNEONSHA3, NEONSHA3(), xcpu.ARM64.HasAES && xcpu.ARM64.HasPMULL && xcpu.ARM64.HasSHA3},
 	}
 
 	for _, test := range tests {
@@ -91,7 +92,7 @@ func TestUsableMatchesXSys(t *testing.T) {
 //
 //nolint:paralleltest // it writes the x/sys feature flags, which parallel tests read
 func TestUsableFollowsEveryFeature(t *testing.T) {
-	for name, set := range map[string]Set{tierAESNI: AESNI(), tierNEONAES: NEONAES()} {
+	for name, set := range map[string]Set{tierAESNI: AESNI(), tierNEONAES: NEONAES(), tierNEONSHA3: NEONSHA3()} {
 		t.Run(name, func(t *testing.T) {
 			for _, feat := range set.features {
 				saved := *feat.has
@@ -132,6 +133,7 @@ func TestISAs(t *testing.T) {
 			},
 		},
 		{tierNEONAES, NEONAES(), []string{"AES", "ASIMD", "PMULL"}},
+		{tierNEONSHA3, NEONSHA3(), []string{"AES", "ASIMD", "PMULL", "SHA3"}},
 	}
 
 	for _, test := range tests {
@@ -154,61 +156,68 @@ func TestISAs(t *testing.T) {
 }
 
 // TestGODEBUGDisablesTier re-runs the test binary with one cpu.<feature>=off
-// option at a time and checks that the tier predicate turns false. x/sys reads
-// GODEBUG when the program starts (cpu.go, processOptions), so a child
-// process is the only way to test it. The option name is the lower-case ISA
-// name: avx2 and aes in x86's table (cpu_x86.go), aes and pmull in arm64's
-// (cpu_arm64.go).
+// option at a time and checks that the predicate of each tier of the
+// architecture turns false. x/sys reads GODEBUG when the program starts
+// (cpu.go, processOptions), so a child process is the only way to test it. The
+// option name is the lower-case ISA name: avx2 and aes in x86's table
+// (cpu_x86.go), aes, pmull and sha3 in arm64's (cpu_arm64.go).
 func TestGODEBUGDisablesTier(t *testing.T) {
 	t.Parallel()
 
-	set, ok := archSet()
+	sets, ok := archSets()
 	if !ok {
 		t.Skipf("no accelerated tier on %s", runtime.GOARCH)
 	}
 
-	// Without GODEBUG the child must report what this process reports, or a
-	// false below would only show that the child failed to start.
-	t.Run("control", func(t *testing.T) {
-		t.Parallel()
-
-		stdout, stderr := runChild(t, "")
-		if want := fmt.Sprintf("usable=%t", set.Usable()); stdout != want {
-			t.Errorf("child printed %q, want %q (stderr %q)", stdout, want, stderr)
-		}
-	})
-
-	for _, feat := range set.features {
-		option := "cpu." + strings.ToLower(feat.isa)
-
-		t.Run(option, func(t *testing.T) {
+	for name, set := range sets {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			stdout, stderr := runChild(t, option+"=off")
-			if stdout != "usable=false" {
-				t.Errorf("child printed %q with GODEBUG=%s=off, want %q (stderr %q)",
-					stdout, option, "usable=false", stderr)
-			}
+			// Without GODEBUG the child must report what this process reports,
+			// or a false below would only show that the child failed to start.
+			t.Run("control", func(t *testing.T) {
+				t.Parallel()
 
-			// x/sys prints a line for an option it doesn't know, and the
-			// tier would stay usable on hardware that has the feature.
-			if strings.Contains(stderr, "GODEBUG sys/cpu") {
-				t.Errorf("x/sys rejected GODEBUG=%s=off: %q", option, stderr)
+				stdout, stderr := runChild(t, name, "")
+				if want := fmt.Sprintf("usable=%t", set.Usable()); stdout != want {
+					t.Errorf("child printed %q, want %q (stderr %q)", stdout, want, stderr)
+				}
+			})
+
+			for _, feat := range set.features {
+				option := "cpu." + strings.ToLower(feat.isa)
+
+				t.Run(option, func(t *testing.T) {
+					t.Parallel()
+
+					stdout, stderr := runChild(t, name, option+"=off")
+					if stdout != "usable=false" {
+						t.Errorf("child printed %q with GODEBUG=%s=off, want %q (stderr %q)",
+							stdout, option, "usable=false", stderr)
+					}
+
+					// x/sys prints a line for an option it doesn't know, and the
+					// tier would stay usable on hardware that has the feature.
+					if strings.Contains(stderr, "GODEBUG sys/cpu") {
+						t.Errorf("x/sys rejected GODEBUG=%s=off: %q", option, stderr)
+					}
+				})
 			}
 		})
 	}
 }
 
-// runChild runs this test binary as the child of TestMain with the given
-// GODEBUG value, and returns its trimmed stdout and stderr.
-func runChild(t *testing.T, godebug string) (string, string) {
+// runChild runs this test binary as the child of TestMain, which prints the
+// predicate of the named tier, with the given GODEBUG value. It returns the
+// trimmed stdout and stderr.
+func runChild(t *testing.T, tier, godebug string) (string, string) {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
 
 	cmd := exec.CommandContext(t.Context(), os.Args[0]) //nolint:gosec // it re-runs this test binary
 
-	cmd.Env = append(os.Environ(), childEnv+"=1")
+	cmd.Env = append(os.Environ(), childEnv+"="+tier)
 
 	if godebug != "" {
 		// The last of two duplicate keys wins in cmd.Env, so this replaces

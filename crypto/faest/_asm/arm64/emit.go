@@ -7,12 +7,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"go.dw1.io/x/crypto/faest/internal/cpu" //nolint:depguard // depguard has no allowlist without a config
 )
 
 // isaASIMD is the instruction set of the vector instructions, and isaSHA3 the
-// one that the neon_aes tier doesn't check for.
+// one that only the tiers whose predicate checks for it may use.
 const (
 	isaASIMD = "ASIMD"
 	isaSHA3  = "SHA3"
@@ -29,7 +27,8 @@ var errGenerate = errors.New("generate")
 //   - every conditional branch carries a "// public: <reason>" comment on its
 //     line, which ctcheck requires of every .s file;
 //   - every instruction belongs to an instruction set that the tier's CPU
-//     predicate checks, which is cpu.NEONAES().ISAs() and nothing else; and
+//     predicate checks, which is the unit's ISAs list (cpu.NEONAES().ISAs()
+//     or cpu.NEONSHA3().ISAs()) and nothing else; and
 //   - no instruction names a register that the Go toolchain reserves.
 
 // header is the first lines of every generated file.
@@ -45,9 +44,10 @@ const isaBase = ""
 // instructions maps each mnemonic the generator may emit to the instruction
 // set that it needs. A mnemonic that isn't here is an error, so that a new
 // instruction is classified before it is used. The scalar instructions need no
-// feature. The SHA3 instructions are listed so that the error says why they
-// are refused: they are not in cpu.NEONAES().ISAs(), and hosted arm64 runners
-// and Apple cores have them, so a stray use wouldn't fault in CI.
+// feature. The SHA3 instructions are listed so that the error says why a unit
+// whose predicate doesn't check for them is refused: they are not in
+// cpu.NEONAES().ISAs(), and hosted arm64 runners and Apple cores have them, so
+// a stray use wouldn't fault in CI.
 //
 //nolint:gochecknoglobals // a read-only table
 var instructions = map[string]string{
@@ -76,7 +76,7 @@ var instructions = map[string]string{
 	// AES and PMULL.
 	"AESE": "AES", "AESMC": "AES", "VPMULL": "PMULL", "VPMULL2": "PMULL",
 
-	// Instruction sets that tier doesn't have.
+	// Instruction sets that only some tiers have.
 	"VEOR3": isaSHA3, "VBCAX": isaSHA3, "VRAX1": isaSHA3, "VXAR": isaSHA3, "VSHA1C": "SHA1", "VSHA256H": "SHA2",
 	"VSHA512H": "SHA512",
 }
@@ -101,10 +101,10 @@ type emitter struct {
 	labels  int
 }
 
-// newEmitter returns an emitter whose allowlist is the instruction sets of the
-// neon_aes tier's CPU predicate.
-func newEmitter() *emitter {
-	return &emitter{allowed: cpu.NEONAES().ISAs(), sb: strings.Builder{}, errs: nil, labels: 0}
+// newEmitter returns an emitter whose allowlist is the instruction sets of a
+// tier's CPU predicate, from its cpu.Set's ISAs.
+func newEmitter(allowed []string) *emitter {
+	return &emitter{allowed: allowed, sb: strings.Builder{}, errs: nil, labels: 0}
 }
 
 func (e *emitter) failf(format string, args ...any) {
@@ -137,7 +137,7 @@ func (e *emitter) check(mnemonic, text string) {
 	case !known:
 		e.failf("%q: unknown instruction %s; classify it in the instructions table", text, mnemonic)
 	case isa != isaBase && !slices.Contains(e.allowed, isa):
-		e.failf("%q: %s needs the %s instruction set, which the neon_aes predicate doesn't check (%v)",
+		e.failf("%q: %s needs the %s instruction set, which the tier's predicate doesn't check (%v)",
 			text, mnemonic, isa, e.allowed)
 	}
 
