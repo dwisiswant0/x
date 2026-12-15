@@ -5,6 +5,7 @@ import (
 	"crypto/sha3"
 	"os"
 	"reflect"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"testing"
@@ -40,9 +41,15 @@ func signedVector(tb testing.TB) (*params.Params, *faesttest.SignatureVector, fu
 }
 
 // pooled returns the work value that the last run of the set and the table gave
-// back, and drops it from the pool. It needs the collector off and no other
-// run in the pool, so a test that calls it neither runs in parallel nor under the
-// race detector, whose pools drop a quarter of what they are given.
+// back, and drops it from the pool. It needs the collector off, one P and no
+// other run in the pool, so a test that calls it neither runs in parallel nor
+// under the race detector, whose pools drop a quarter of what they are given.
+//
+// A Put stores the value in the private slot of the P that the goroutine runs
+// on, and a Get on another P can't take it: it only steals from the shared
+// queues. A goroutine that the scheduler moves to another P between the run and
+// the Get, as a preemption of a slow run does, would miss the value. With one P
+// there is no other P to move to.
 func pooled(tb testing.TB, set *params.Params, table *kernels) *work {
 	tb.Helper()
 
@@ -105,13 +112,14 @@ func TestRunsGetPoisonedWork(t *testing.T) {
 // TestSignWipesAndPools checks that Sign gives back a wiped work value that
 // still has what the next run needs, and no tracer.
 //
-//nolint:paralleltest,varnamelen // it needs the collector off and the pool to itself; test code uses short names
+//nolint:paralleltest,varnamelen // it needs the collector off, one P and the pool to itself; test code uses short names
 func TestSignWipesAndPools(t *testing.T) {
 	if faesttest.Race {
 		t.Skip("the race detector's pools drop values")
 	}
 
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 
 	set, vec, hash := signedVector(t)
 	sig := make([]byte, set.SigLength)
@@ -137,13 +145,14 @@ func TestSignWipesAndPools(t *testing.T) {
 // TestSignWipesOnPanic checks that a Sign that panics still wipes its work
 // value and gives it back.
 //
-//nolint:paralleltest // it needs the collector off and the pool to itself
+//nolint:paralleltest // it needs the collector off, one P and the pool to itself
 func TestSignWipesOnPanic(t *testing.T) {
 	if faesttest.Race {
 		t.Skip("the race detector's pools drop values")
 	}
 
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 
 	set, vec, hash := signedVector(t)
 	sig := make([]byte, set.SigLength)
@@ -175,13 +184,14 @@ func TestSignWipesOnPanic(t *testing.T) {
 // without the tracer and without the slice of the signature, so that the pool
 // doesn't keep what the caller passed in.
 //
-//nolint:paralleltest,varnamelen // it needs the collector off and the pool to itself; test code uses short names
+//nolint:paralleltest,varnamelen // it needs the collector off, one P and the pool to itself; test code uses short names
 func TestVerifyDropsTheCallersValues(t *testing.T) {
 	if faesttest.Race {
 		t.Skip("the race detector's pools drop values")
 	}
 
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 
 	set, vec, hash := signedVector(t)
 	sig := make([]byte, set.SigLength)
@@ -222,13 +232,14 @@ func drain(set *params.Params, table *kernels) {
 // work value gives it back, the paths that return false and a panic included, and
 // that the paths that return before they take one don't touch the pool.
 //
-//nolint:paralleltest,varnamelen // it needs the collector off and the pool to itself; test code uses short names
+//nolint:paralleltest,varnamelen // it needs the collector off, one P and the pool to itself; test code uses short names
 func TestVerifyReturnsOnEveryPath(t *testing.T) {
 	if faesttest.Race {
 		t.Skip("the race detector's pools drop values")
 	}
 
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 
 	set, vec, hash := signedVector(t)
 	sig := make([]byte, set.SigLength)
