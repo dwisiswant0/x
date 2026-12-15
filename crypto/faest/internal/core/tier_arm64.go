@@ -6,6 +6,7 @@ import (
 	"go.dw1.io/x/crypto/faest/internal/aes"    //nolint:depguard // depguard has no allowlist without a config
 	"go.dw1.io/x/crypto/faest/internal/cpu"    //nolint:depguard // depguard has no allowlist without a config
 	"go.dw1.io/x/crypto/faest/internal/gf"     //nolint:depguard // depguard has no allowlist without a config
+	"go.dw1.io/x/crypto/faest/internal/linalg" //nolint:depguard // depguard has no allowlist without a config
 	"go.dw1.io/x/crypto/faest/internal/params" //nolint:depguard // depguard has no allowlist without a config
 )
 
@@ -33,8 +34,8 @@ var (
 		permute:       permuteGeneric,
 		leafHash:      gf.LeafHashNEON,
 		voleHash:      gf.VoleHashNEON,
-		lift:          genericSign.lift,
-		gateLabels:    genericSign.gateLabels,
+		lift:          linalg.LiftNEON,
+		gateLabels:    linalg.GateLabelsNEON,
 		qsSetup:       qsSetupNEON,
 		qsHorner:      qsHornerNEON,
 		qsKeySchedule: qsKeyScheduleNEON,
