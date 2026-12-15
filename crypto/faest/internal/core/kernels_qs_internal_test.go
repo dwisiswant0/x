@@ -463,6 +463,25 @@ func checkExtents(t *testing.T, probe qsProbe, least qsLens) {
 	}
 }
 
+// TestQSSetupWeights checks that checkQSSetup refuses a set with more
+// constraints than qsState has weights, because a tier's assembly writes every
+// weight through a pointer.
+func TestQSSetupWeights(t *testing.T) {
+	t.Parallel()
+
+	wide := *params.FAEST128f
+	wide.Beta = 100
+	chall2 := make([]byte, 3*wide.LambdaBytes+8)
+
+	if panics(func() { checkQSSetup(params.FAEST128f, new(qsState), chall2) }) {
+		t.Fatal("checkQSSetup refuses FAEST-128f")
+	}
+
+	if !panics(func() { checkQSSetup(&wide, new(qsState), chall2) }) {
+		t.Errorf("checkQSSetup accepts %d constraints for %d weights", qsConstraints(&wide), len(new(qsState).weight))
+	}
+}
+
 // TestQSChecksVerifierWitness shows that a witness is refused when verifying.
 //
 //nolint:varnamelen // test code uses short names and literals

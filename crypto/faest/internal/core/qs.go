@@ -516,16 +516,13 @@ func qsSetupGeneric(p *params.Params, s *qsState, chall2 []byte, prove bool, _ [
 	q := newQSMath(p, s, prove)
 	lb := p.LambdaBytes
 
-	s.acc = [8][32]byte{}
-	s.a = [7][32]byte{}
-
-	m := 1 + 2*p.SKE + p.Beta*(p.Rounds/2)*4*p.NSt //nolint:mnd // the weights of a round are those of its 4*nst bytes
+	m := qsSetupBegin(p, s)
 	r0 := gf.Load(p.Lambda, chall2)
 	r1 := gf.Load(p.Lambda, chall2[lb:])
 	z0 := gf.Load(p.Lambda, chall2[2*lb:])
 	z1 := gf.Elem{binary.LittleEndian.Uint64(chall2[3*lb:])}
 
-	// pw0 and pw1 run through r0*s^e and r1*t^e. Weight k takes e = M-1-k.
+	// r0 and r1 run through r_0*s^e and r_1*t^e. Weight k takes e = M-1-k.
 	for e := range m {
 		storeElem(&s.weight[m-1-e], xorElem(r0, r1))
 		r0, r1 = q.mul(r0, z0), q.mul(r1, z1)
@@ -534,12 +531,43 @@ func qsSetupGeneric(p *params.Params, s *qsState, chall2 []byte, prove bool, _ [
 	storeElem(&s.r0sM, r0)
 	storeElem(&s.r1tM, r1)
 
+	qsSetupPoints(&q, chall2)
+}
+
+// qsConstraints returns M, the number of constraints of the circuit, which is
+// the number of weights qsSetup fills. The weights of a round are those of its
+// 4*nst bytes.
+func qsConstraints(p *params.Params) int {
+	return 1 + 2*p.SKE + p.Beta*(p.Rounds/2)*4*p.NSt //nolint:mnd // a word is 4 bytes
+}
+
+// qsSetupBegin clears the accumulators and the coefficients of s, and returns
+// the number of weights that qsSetup fills.
+func qsSetupBegin(p *params.Params, s *qsState) int {
+	s.acc = [8][32]byte{}
+	s.a = [7][32]byte{}
+
+	return qsConstraints(p)
+}
+
+// qsSetupPoints sets the 4 points of the rows, which come from chall2, and for
+// the verifier the powers of delta. It is the part of qsSetup that doesn't
+// grow with the circuit, so a tier doesn't replace it.
+//
+//nolint:varnamelen // a port of the cited C, whose names and numbers are kept
+func qsSetupPoints(q *qsMath, chall2 []byte) {
+	p, s := q.p, q.s
+	lb := p.LambdaBytes
+
+	z0 := gf.Load(p.Lambda, chall2[2*lb:])
+	z1 := gf.Elem{binary.LittleEndian.Uint64(chall2[3*lb:])}
+
 	storeElem(&s.pts[0], z0)
 	storeElem(&s.pts[1], z1)
 	storeElem(&s.pts[2], gf.Sqrt(p.Lambda, z0))
 	storeElem(&s.pts[3], gf.Sqrt(p.Lambda, z1))
 
-	if !prove {
+	if !q.prove {
 		pw := gf.Elem{1}
 		for i := range s.deltaPow {
 			storeElem(&s.deltaPow[i], pw)
@@ -553,21 +581,13 @@ func qsSetupGeneric(p *params.Params, s *qsState, chall2 []byte, prove bool, _ [
 // (proof.h:43-50, qs.h:540-566 and 847-905). The verifier first adds delta to
 // the row of every witness bit that d has set.
 //
-//nolint:funlen,varnamelen // a port of the cited C, whose names and numbers are kept
+//nolint:varnamelen // a port of the cited C, whose names and numbers are kept
 func qsHornerGeneric(p *params.Params, s *qsState, rows, w, d []byte, prove bool, _ []byte) {
 	q := newQSMath(p, s, prove)
 	lb := p.LambdaBytes
 
 	if !prove {
-		for i := range p.Ell {
-			mask := -uint64(getBit(d, i))
-			row := rows[i*lb:][:lb]
-
-			for j := range lb / 8 {
-				v := binary.LittleEndian.Uint64(row[8*j:]) ^ q.delta[j]&mask
-				binary.LittleEndian.PutUint64(row[8*j:], v)
-			}
-		}
+		addDeltaToRows(p, rows, d, q.delta)
 	}
 
 	var y [4]gf.Elem
@@ -584,6 +604,33 @@ func qsHornerGeneric(p *params.Params, s *qsState, rows, w, d []byte, prove bool
 		y[i] = acc
 	}
 
+	qsHornerFinish(&q, rows, w, &y)
+}
+
+// addDeltaToRows adds delta to each row whose bit of d is set, which is how
+// the verifier takes the proof's rows to the points of the keys.
+func addDeltaToRows(set *params.Params, rows, d []byte, delta gf.Elem) {
+	lambdaBytes := set.LambdaBytes
+
+	for i := range set.Ell {
+		mask := -uint64(getBit(d, i))
+		row := rows[i*lambdaBytes:][:lambdaBytes]
+
+		for j := range lambdaBytes / 8 {
+			v := binary.LittleEndian.Uint64(row[8*j:]) ^ delta[j]&mask
+			binary.LittleEndian.PutUint64(row[8*j:], v)
+		}
+	}
+}
+
+// qsHornerFinish turns the evaluations y of the rows at the 4 points into the
+// first coefficients of the proof, in s.a. A tier replaces the loop over the
+// rows that gives y, and shares this. It squares y[2] and y[3] in place.
+//
+//nolint:varnamelen // a port of the cited C, whose names and numbers are kept
+func qsHornerFinish(q *qsMath, rows, w []byte, y *[4]gf.Elem) {
+	p, s := q.p, q.s
+
 	// y[2] and y[3] were evaluated at the square roots of the points, so that
 	// their squares are the sums of the squared rows.
 	y[2], y[3] = q.mul(y[2], y[2]), q.mul(y[3], y[3])
@@ -594,18 +641,31 @@ func qsHornerGeneric(p *params.Params, s *qsState, rows, w, d []byte, prove bool
 
 	var a [7]gf.Elem
 
-	if prove {
+	if q.prove {
 		a[params.DZK-2], a[params.DZK-1] = squared, plain
 	} else {
 		a[0] = xorElem(q.mul(squared, loadElem(p.Lambda, &s.deltaPow[5])), q.mul(plain, loadElem(p.Lambda, &s.deltaPow[6])))
 	}
 
-	// The first two key bits form the first constraint.
-	t0, t1 := gf.Load(p.Lambda, rows), gf.Load(p.Lambda, rows[lb:])
+	addFirstConstraint(q, rows, w, &a)
+
+	for j := range a {
+		storeElem(&s.a[j], a[j])
+	}
+}
+
+// addFirstConstraint adds the constraint of the first two key bits, which are
+// the first two rows, to a. w is the witness, which the verifier doesn't have.
+//
+//nolint:varnamelen // a port of the cited C, whose names and numbers are kept
+func addFirstConstraint(q *qsMath, rows, w []byte, a *[7]gf.Elem) {
+	p, s := q.p, q.s
+
+	t0, t1 := gf.Load(p.Lambda, rows), gf.Load(p.Lambda, rows[p.LambdaBytes:])
 	prod := q.mul(t0, t1)
 	weight0 := loadElem(p.Lambda, &s.weight[0])
 
-	if prove {
+	if q.prove {
 		m1, m0 := selectMask(w[0], 1), selectMask(w[0], 0)
 
 		var lin gf.Elem
@@ -615,23 +675,50 @@ func qsHornerGeneric(p *params.Params, s *qsState, rows, w, d []byte, prove bool
 
 		a[params.DZK-2] = xorElem(a[params.DZK-2], q.mul(prod, weight0))
 		a[params.DZK-1] = xorElem(a[params.DZK-1], q.mul(lin, weight0))
-	} else {
-		prod = q.mul(prod, loadElem(p.Lambda, &s.deltaPow[5]))
-		a[0] = xorElem(a[0], q.mul(prod, weight0))
+
+		return
 	}
 
-	for j := range a {
-		storeElem(&s.a[j], a[j])
-	}
+	prod = q.mul(prod, loadElem(p.Lambda, &s.deltaPow[5]))
+	a[0] = xorElem(a[0], q.mul(prod, weight0))
 }
 
 // qsKeyScheduleGeneric loads the key schedule bytes of the witness and absorbs
 // the constraints of the S-boxes of the key schedule (qs.h:568-620 and
 // 916-937). It isn't called for EM, whose key schedule is public.
 //
-//nolint:cyclop,funlen,mnd,varnamelen // a port of the cited C, whose names and numbers are kept
+//nolint:varnamelen // a port of the cited C, whose names and numbers are kept
 func qsKeyScheduleGeneric(p *params.Params, s *qsState, rows, w []byte, prove bool, _ []byte) {
 	q := newQSMath(p, s, prove)
+
+	expandKeys(&q, p, s, rows, w)
+
+	in := scheduleSboxes(&q, p, s)
+
+	for n := range p.SKE {
+		x := q.laneOf(&s.keys[in[n]])
+		yo := q.laneOf(&s.tmp[n])
+		y := q.inverseAffine(&yo)
+		x1, x2 := q.lift(&x, 0), q.lift(&x, 1)
+		y1, y2 := q.lift(&y, 0), q.lift(&y, 1)
+		wa, wb := loadElem(p.Lambda, &s.weight[1+2*n]), loadElem(p.Lambda, &s.weight[2+2*n])
+		a := q.polyMul(&x2, 1, &y1, 1, 1)
+		b := q.polyMul(&x1, 1, &y2, 1, 1)
+
+		q.acc[5] = xorElem(q.acc[5], q.mul(a[0], wa))
+		q.acc[6] = xorElem(q.acc[6], q.mul(q.keyLin(&a, &x1), wa))
+		q.acc[5] = xorElem(q.acc[5], q.mul(b[0], wb))
+		q.acc[6] = xorElem(q.acc[6], q.mul(q.keyLin(&b, &y1), wb))
+	}
+
+	q.finish()
+}
+
+// expandKeys loads the key bytes that the schedule takes from the witness, and
+// derives the others by XOR.
+//
+//nolint:varnamelen // a port of the cited C, whose names and numbers are kept
+func expandKeys(q *qsMath, p *params.Params, s *qsState, rows, w []byte) {
 	lb, nk := p.LambdaBytes, p.NK
 
 	for i := range lb {
@@ -653,10 +740,17 @@ func qsKeyScheduleGeneric(p *params.Params, s *qsState, rows, w []byte, prove bo
 			}
 		}
 	}
+}
 
-	// tmp[n] is the input of the S-box of schedule byte n before the affine map
-	// is undone, in[n] the byte the S-box is applied to.
-	var in [64]int
+// scheduleSboxes sets tmp[n], the input of the S-box of schedule byte n before
+// the affine map is undone, and returns in[n], the key byte that the S-box is
+// applied to. The indices are public.
+//
+//nolint:varnamelen // a port of the cited C, whose names and numbers are kept
+func scheduleSboxes(q *qsMath, p *params.Params, s *qsState) [64]uint16 {
+	nk := p.NK
+
+	var in [64]uint16
 
 	rcon := byte(1)
 	n := 0
@@ -675,33 +769,18 @@ func qsKeyScheduleGeneric(p *params.Params, s *qsState, rows, w []byte, prove bo
 				rcon = xtime(rcon)
 			}
 
+			// RotWord: every nk-th word takes the previous word rotated by a byte.
 			if col == 0 {
-				in[n] = 4*(word-1) + (r+1)%4
+				in[n] = uint16(4*(word-1) + (r+1)%4) //nolint:gosec // an index of the 240 key bytes
 			} else {
-				in[n] = 4*(word-1) + r
+				in[n] = uint16(4*(word-1) + r) //nolint:gosec // as above
 			}
 
 			n++
 		}
 	}
 
-	for n := range p.SKE {
-		x := q.laneOf(&s.keys[in[n]])
-		yo := q.laneOf(&s.tmp[n])
-		y := q.inverseAffine(&yo)
-		x1, x2 := q.lift(&x, 0), q.lift(&x, 1)
-		y1, y2 := q.lift(&y, 0), q.lift(&y, 1)
-		wa, wb := loadElem(p.Lambda, &s.weight[1+2*n]), loadElem(p.Lambda, &s.weight[2+2*n])
-		a := q.polyMul(&x2, 1, &y1, 1, 1)
-		b := q.polyMul(&x1, 1, &y2, 1, 1)
-
-		q.acc[5] = xorElem(q.acc[5], q.mul(a[0], wa))
-		q.acc[6] = xorElem(q.acc[6], q.mul(q.keyLin(&a, &x1), wa))
-		q.acc[5] = xorElem(q.acc[5], q.mul(b[0], wb))
-		q.acc[6] = xorElem(q.acc[6], q.mul(q.keyLin(&b, &y1), wb))
-	}
-
-	q.finish()
+	return in
 }
 
 // keyLin returns the coefficient of the linear term of a key schedule
@@ -781,13 +860,8 @@ func qsRoundGeneric(
 		shifts = [4]int{0, 1, 3, 4}
 	}
 
-	kbase := 1
-	if !p.EM {
-		kbase += 2*p.SKE + b*(p.Rounds/2)*bl
-	}
-
 	first := (p.LKE + b*p.LEnc) / 8 //nolint:mnd // bits to bytes
-	k0 := kbase + r*bl
+	k0 := qsRoundBase(p, b, r)
 
 	if r == 0 {
 		q.setupBlock(rows, w, owfIn, owfOut, b)
@@ -869,6 +943,23 @@ func qsRoundGeneric(
 	}
 
 	q.finish()
+}
+
+// qsRoundBase returns the index of the weight of the first byte of round rnd of
+// block blk. After the first constraint, the weights of an AES set hold the key
+// schedule and then the rounds of each block in turn. An EM set has no key
+// schedule to weigh.
+//
+//nolint:mnd // a word is 4 bytes
+func qsRoundBase(p *params.Params, blk, rnd int) int {
+	width := 4 * p.NSt
+	base := 1
+
+	if !p.EM {
+		base += 2*p.SKE + blk*(p.Rounds/2)*width
+	}
+
+	return base + rnd*width
 }
 
 // setupBlock prepares the input and output bytes of block b of the

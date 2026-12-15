@@ -16,9 +16,9 @@ import (
 
 // checkQSSetup panics unless chall2 holds the points r_0, r_1 and z_0 of
 // lambda/8 bytes each and the 8 bytes of z_1 (qsSetupGeneric reads
-// chall2[:3*lb+8]).
+// chall2[:3*lb+8]), and s has a weight for each of the constraints.
 func checkQSSetup(p *params.Params, s *qsState, chall2 []byte) {
-	if s == nil || len(chall2) < 3*p.LambdaBytes+8 {
+	if s == nil || len(chall2) < 3*p.LambdaBytes+8 || qsConstraints(p) > len(s.weight) {
 		panic("core: qsSetup size mismatch")
 	}
 }
