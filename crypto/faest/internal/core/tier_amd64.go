@@ -41,10 +41,31 @@ func aesniScratch(*params.Params) int {
 	return max(aes.ScratchAESNI, gf.ScratchPCLMUL, keccak.ScratchAVX2, scratchQS)
 }
 
+// avx512Kernels is the table of the avx512 tier: that of aesni, with the
+// kernels that the avx512 files replace as they land. The tier has no
+// variable-time kernel either, so signing and verifying share it.
+//
+//nolint:gochecknoglobals // the tier tables are read-only values, as upstream's vtables are
+var avx512Kernels = func() *kernels {
+	k := *aesniKernels
+	k.scratchNeed = avx512Scratch
+
+	return &k
+}()
+
+// avx512Scratch is the scratch that the kernels of the avx512 table need. The
+// table still holds aesni kernels, so it covers theirs.
+func avx512Scratch(p *params.Params) int {
+	return aesniScratch(p)
+}
+
 // archTiers lists the amd64 tiers in the order libfaest picks them
-// (faest.c:8-55). The aesni tier is libfaest's x86 && avx2 (faest.c:41-43).
+// (faest.c:8-55). The avx512 tier is libfaest's x86 && avx512 && vbmi && vbmi2
+// && vaes && vpclmulqdq && gfni (faest.c:29-33), and the aesni tier is its
+// x86 && avx2 (faest.c:41-43).
 //
 //nolint:gochecknoglobals // read-only, as the tier tables are
 var archTiers = []*Tier{
+	{Name: "avx512", usable: cpu.AVX512().Usable, sign: avx512Kernels, verify: avx512Kernels},
 	{Name: "aesni", usable: cpu.AESNI().Usable, sign: aesniKernels, verify: aesniKernels},
 }

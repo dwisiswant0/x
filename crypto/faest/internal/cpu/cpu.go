@@ -11,6 +11,7 @@
 // Detection comes from [golang.org/x/sys/cpu]. It honours the cpu.<name>=off
 // options of GODEBUG, so GODEBUG=cpu.avx2=off (amd64), or GODEBUG=cpu.aes=off
 // or GODEBUG=cpu.sha3=off (arm64), makes the matching tier unusable.
+// GODEBUG=cpu.avx512f=off makes the avx512 tier unusable and leaves aesni.
 package cpu
 
 import (
@@ -26,6 +27,11 @@ type feature struct {
 	// field name without its Has prefix (HasAES, HasPMULL), which the arm64
 	// emitter matches against the instructions it emits.
 	isa string
+
+	// option is the name that x/sys takes in GODEBUG=cpu.<option>=off to
+	// clear has (cpu_x86.go, cpu_arm64.go). It is not always the lower-case
+	// isa: x/sys names the VAES and GFNI flags avx512vaes and avx512gfni.
+	option string
 
 	// has points at the x/sys flag, so a read sees the GODEBUG overrides
 	// that x/sys applied when the program started.
@@ -107,33 +113,69 @@ func NEONSHA3() Set {
 	}
 }
 
+// AVX512 returns the features of the avx512 tier, which libfaest names
+// x86 && avx512 && vbmi && vbmi2 && vaes && vpclmulqdq && gfni
+// (faest.c:29-33), where avx512 is F, BW, DQ and VL (faest.c:26-27). The
+// list adds AVX2, because upstream's cpu.c reports AVX-512 only on a CPU that
+// has AVX2 (faest.c:23, cpu.c:219-223).
+//
+// The baseline is that of AESNI. x/sys reports an AVX-512 flag only if the OS
+// supports the opmask and ZMM state, as upstream's cpu.c checks: it tests XCR0
+// bits 5 to 7, and on Darwin the hw.optional.avx512f sysctl and a kernel of
+// 21.3.0 or later instead.
+func AVX512() Set {
+	return Set{
+		features: slices.Concat(x86(), avx2(), avx512()),
+		baseline: []string{"SSE", "SSE2", "SSE3", "SSSE3", "SSE4.1", "AVX", "CMOV"},
+	}
+}
+
 // x86 is the upstream predicate of the same name (faest.c:24-25).
 func x86() []feature {
 	return []feature{
-		{isa: "AES", has: &xcpu.X86.HasAES},
-		{isa: "PCLMULQDQ", has: &xcpu.X86.HasPCLMULQDQ},
-		{isa: "BMI2", has: &xcpu.X86.HasBMI2},
-		{isa: "POPCNT", has: &xcpu.X86.HasPOPCNT},
+		{isa: "AES", option: "aes", has: &xcpu.X86.HasAES},
+		{isa: "PCLMULQDQ", option: "pclmulqdq", has: &xcpu.X86.HasPCLMULQDQ},
+		{isa: "BMI2", option: "bmi2", has: &xcpu.X86.HasBMI2},
+		{isa: "POPCNT", option: "popcnt", has: &xcpu.X86.HasPOPCNT},
 	}
 }
 
 // avx2 is faest_runtime_has_avx2. x/sys also requires OS support for AVX state
 // (cpu_x86.go), as upstream's cpu.c does.
 func avx2() []feature {
-	return []feature{{isa: "AVX2", has: &xcpu.X86.HasAVX2}}
+	return []feature{{isa: "AVX2", option: "avx2", has: &xcpu.X86.HasAVX2}}
+}
+
+// avx512 is faest_runtime_has_avx512f, _avx512bw, _avx512dq, _avx512vl,
+// _avx512vbmi, _avx512vbmi2, _vaes, _vpclmulqdq and _gfni.
+//
+// GODEBUG=cpu.avx512=off doesn't switch the tier off: it clears only x/sys's
+// HasAVX512, and not the flags below, which x/sys has already set.
+func avx512() []feature {
+	return []feature{
+		{isa: "AVX512F", option: "avx512f", has: &xcpu.X86.HasAVX512F},
+		{isa: "AVX512BW", option: "avx512bw", has: &xcpu.X86.HasAVX512BW},
+		{isa: "AVX512DQ", option: "avx512dq", has: &xcpu.X86.HasAVX512DQ},
+		{isa: "AVX512VL", option: "avx512vl", has: &xcpu.X86.HasAVX512VL},
+		{isa: "AVX512VBMI", option: "avx512vbmi", has: &xcpu.X86.HasAVX512VBMI},
+		{isa: "AVX512VBMI2", option: "avx512vbmi2", has: &xcpu.X86.HasAVX512VBMI2},
+		{isa: "VAES", option: "avx512vaes", has: &xcpu.X86.HasAVX512VAES},
+		{isa: "VPCLMULQDQ", option: "avx512vpclmulqdq", has: &xcpu.X86.HasAVX512VPCLMULQDQ},
+		{isa: "GFNI", option: "avx512gfni", has: &xcpu.X86.HasAVX512GFNI},
+	}
 }
 
 // neonAES is faest_runtime_has_neon_aes.
 func neonAES() []feature {
-	return []feature{{isa: "AES", has: &xcpu.ARM64.HasAES}}
+	return []feature{{isa: "AES", option: "aes", has: &xcpu.ARM64.HasAES}}
 }
 
 // neonPMULL is faest_runtime_has_neon_pmull.
 func neonPMULL() []feature {
-	return []feature{{isa: "PMULL", has: &xcpu.ARM64.HasPMULL}}
+	return []feature{{isa: "PMULL", option: "pmull", has: &xcpu.ARM64.HasPMULL}}
 }
 
 // neonSHA3 is faest_runtime_has_neon_sha3.
 func neonSHA3() []feature {
-	return []feature{{isa: "SHA3", has: &xcpu.ARM64.HasSHA3}}
+	return []feature{{isa: "SHA3", option: "sha3", has: &xcpu.ARM64.HasSHA3}}
 }

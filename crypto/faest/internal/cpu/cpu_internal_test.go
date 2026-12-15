@@ -15,21 +15,24 @@ import (
 
 // childEnv makes the test binary print the predicate of the tier that it names
 // and exit, which TestGODEBUGDisablesTier uses to read the predicate under
-// another GODEBUG.
+// another GODEBUG. Its value is "<tier>" or "<tier>/<isa>", and the second form
+// also prints the tier's feature of that ISA name.
 const childEnv = "FAEST_CPU_TEST_CHILD"
 
 // Tier names, as libfaest spells them.
 const (
+	tierAVX512   = "avx512"
 	tierAESNI    = "aesni"
 	tierNEONAES  = "neon_aes"
 	tierNEONSHA3 = "neon_sha3"
 )
 
 func TestMain(m *testing.M) {
-	if os.Getenv(childEnv) != "" {
+	if spec := os.Getenv(childEnv); spec != "" {
+		tier, isa, _ := strings.Cut(spec, "/")
 		sets, _ := archSets()
 
-		_, err := fmt.Fprintf(os.Stdout, "usable=%t\n", sets[os.Getenv(childEnv)].Usable())
+		_, err := fmt.Fprintln(os.Stdout, childReport(sets[tier], isa))
 		if err != nil {
 			os.Exit(1)
 		}
@@ -40,12 +43,26 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// childReport is what the child prints: the predicate of the set and, if the
+// set has a feature named isa, the flag of that feature.
+func childReport(set Set, isa string) string {
+	report := fmt.Sprintf("usable=%t", set.Usable())
+
+	for _, feat := range set.features {
+		if feat.isa == isa {
+			return fmt.Sprintf("%s has=%t", report, *feat.has)
+		}
+	}
+
+	return report
+}
+
 // archSets returns the tier sets of the running architecture by tier name. It
 // reports false where no accelerated tier exists.
 func archSets() (map[string]Set, bool) {
 	switch runtime.GOARCH {
 	case "amd64":
-		return map[string]Set{tierAESNI: AESNI()}, true
+		return map[string]Set{tierAVX512: AVX512(), tierAESNI: AESNI()}, true
 	case "arm64":
 		return map[string]Set{tierNEONAES: NEONAES(), tierNEONSHA3: NEONSHA3()}, true
 	}
@@ -65,6 +82,13 @@ func TestUsableMatchesXSys(t *testing.T) {
 			tierAESNI, AESNI(),
 			xcpu.X86.HasAES && xcpu.X86.HasPCLMULQDQ && xcpu.X86.HasBMI2 && xcpu.X86.HasPOPCNT && xcpu.X86.HasAVX2,
 		},
+		{
+			tierAVX512, AVX512(),
+			xcpu.X86.HasAES && xcpu.X86.HasPCLMULQDQ && xcpu.X86.HasBMI2 && xcpu.X86.HasPOPCNT && xcpu.X86.HasAVX2 &&
+				xcpu.X86.HasAVX512F && xcpu.X86.HasAVX512BW && xcpu.X86.HasAVX512DQ && xcpu.X86.HasAVX512VL &&
+				xcpu.X86.HasAVX512VBMI && xcpu.X86.HasAVX512VBMI2 && xcpu.X86.HasAVX512VAES &&
+				xcpu.X86.HasAVX512VPCLMULQDQ && xcpu.X86.HasAVX512GFNI,
+		},
 		{tierNEONAES, NEONAES(), xcpu.ARM64.HasAES && xcpu.ARM64.HasPMULL},
 		{tierNEONSHA3, NEONSHA3(), xcpu.ARM64.HasAES && xcpu.ARM64.HasPMULL && xcpu.ARM64.HasSHA3},
 	}
@@ -82,6 +106,10 @@ func TestUsableMatchesXSys(t *testing.T) {
 	t.Logf("x86: AES=%t PCLMULQDQ=%t BMI2=%t POPCNT=%t AVX=%t AVX2=%t",
 		xcpu.X86.HasAES, xcpu.X86.HasPCLMULQDQ, xcpu.X86.HasBMI2, xcpu.X86.HasPOPCNT,
 		xcpu.X86.HasAVX, xcpu.X86.HasAVX2)
+	t.Logf("avx512: F=%t BW=%t DQ=%t VL=%t VBMI=%t VBMI2=%t VAES=%t VPCLMULQDQ=%t GFNI=%t",
+		xcpu.X86.HasAVX512F, xcpu.X86.HasAVX512BW, xcpu.X86.HasAVX512DQ, xcpu.X86.HasAVX512VL,
+		xcpu.X86.HasAVX512VBMI, xcpu.X86.HasAVX512VBMI2, xcpu.X86.HasAVX512VAES,
+		xcpu.X86.HasAVX512VPCLMULQDQ, xcpu.X86.HasAVX512GFNI)
 	t.Logf("arm64: ASIMD=%t AES=%t PMULL=%t SHA3=%t",
 		xcpu.ARM64.HasASIMD, xcpu.ARM64.HasAES, xcpu.ARM64.HasPMULL, xcpu.ARM64.HasSHA3)
 }
@@ -92,7 +120,11 @@ func TestUsableMatchesXSys(t *testing.T) {
 //
 //nolint:paralleltest // it writes the x/sys feature flags, which parallel tests read
 func TestUsableFollowsEveryFeature(t *testing.T) {
-	for name, set := range map[string]Set{tierAESNI: AESNI(), tierNEONAES: NEONAES(), tierNEONSHA3: NEONSHA3()} {
+	sets := map[string]Set{
+		tierAVX512: AVX512(), tierAESNI: AESNI(), tierNEONAES: NEONAES(), tierNEONSHA3: NEONSHA3(),
+	}
+
+	for name, set := range sets {
 		t.Run(name, func(t *testing.T) {
 			for _, feat := range set.features {
 				saved := *feat.has
@@ -132,6 +164,13 @@ func TestISAs(t *testing.T) {
 				"AES", "AVX", "AVX2", "BMI2", "CMOV", "PCLMULQDQ", "POPCNT", "SSE", "SSE2", "SSE3", "SSE4.1", "SSSE3",
 			},
 		},
+		{
+			tierAVX512, AVX512(),
+			[]string{
+				"AES", "AVX", "AVX2", "AVX512BW", "AVX512DQ", "AVX512F", "AVX512VBMI", "AVX512VBMI2", "AVX512VL", "BMI2",
+				"CMOV", "GFNI", "PCLMULQDQ", "POPCNT", "SSE", "SSE2", "SSE3", "SSE4.1", "SSSE3", "VAES", "VPCLMULQDQ",
+			},
+		},
 		{tierNEONAES, NEONAES(), []string{"AES", "ASIMD", "PMULL"}},
 		{tierNEONSHA3, NEONSHA3(), []string{"AES", "ASIMD", "PMULL", "SHA3"}},
 	}
@@ -157,10 +196,15 @@ func TestISAs(t *testing.T) {
 
 // TestGODEBUGDisablesTier re-runs the test binary with one cpu.<feature>=off
 // option at a time and checks that the predicate of each tier of the
-// architecture turns false. x/sys reads GODEBUG when the program starts
-// (cpu.go, processOptions), so a child process is the only way to test it. The
-// option name is the lower-case ISA name: avx2 and aes in x86's table
-// (cpu_x86.go), aes, pmull and sha3 in arm64's (cpu_arm64.go).
+// architecture turns false, and that so does the flag of the feature that the
+// option names. A predicate that turns false only shows that the option names
+// some flag of the tier: a feature whose option names another flag of the same
+// tier would pass it. x/sys reads GODEBUG when the program starts (cpu.go,
+// processOptions), so a child process is the only way to test it. The option
+// names are the feature's option field, which has to be a name that x/sys
+// knows: avx512vaes and avx512gfni, for example, are not the lower-case ISA
+// names. On a CPU that lacks the feature the flag is false to begin with, so
+// only a CPU that has it can catch a wrong option name.
 func TestGODEBUGDisablesTier(t *testing.T) {
 	t.Parallel()
 
@@ -185,15 +229,15 @@ func TestGODEBUGDisablesTier(t *testing.T) {
 			})
 
 			for _, feat := range set.features {
-				option := "cpu." + strings.ToLower(feat.isa)
+				option := "cpu." + feat.option
 
 				t.Run(option, func(t *testing.T) {
 					t.Parallel()
 
-					stdout, stderr := runChild(t, name, option+"=off")
-					if stdout != "usable=false" {
+					stdout, stderr := runChild(t, name+"/"+feat.isa, option+"=off")
+					if want := "usable=false has=false"; stdout != want {
 						t.Errorf("child printed %q with GODEBUG=%s=off, want %q (stderr %q)",
-							stdout, option, "usable=false", stderr)
+							stdout, option, want, stderr)
 					}
 
 					// x/sys prints a line for an option it doesn't know, and the
@@ -208,16 +252,16 @@ func TestGODEBUGDisablesTier(t *testing.T) {
 }
 
 // runChild runs this test binary as the child of TestMain, which prints the
-// predicate of the named tier, with the given GODEBUG value. It returns the
-// trimmed stdout and stderr.
-func runChild(t *testing.T, tier, godebug string) (string, string) {
+// predicate of the tier that spec names, with the given GODEBUG value. It
+// returns the trimmed stdout and stderr.
+func runChild(t *testing.T, spec, godebug string) (string, string) {
 	t.Helper()
 
 	var stdout, stderr bytes.Buffer
 
 	cmd := exec.CommandContext(t.Context(), os.Args[0]) //nolint:gosec // it re-runs this test binary
 
-	cmd.Env = append(os.Environ(), childEnv+"="+tier)
+	cmd.Env = append(os.Environ(), childEnv+"="+spec)
 
 	if godebug != "" {
 		// The last of two duplicate keys wins in cmd.Env, so this replaces
