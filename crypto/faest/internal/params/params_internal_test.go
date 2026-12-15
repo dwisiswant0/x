@@ -366,6 +366,57 @@ func TestTablesShared(t *testing.T) {
 	}
 }
 
+// TestTransposed checks the column-major copies of the four matrices, bit by
+// bit against the row-major tables.
+func TestTransposed(t *testing.T) {
+	t.Parallel()
+
+	for _, set := range All {
+		t.Run(set.KeygenName, func(t *testing.T) {
+			t.Parallel()
+
+			tables := set.Tables()
+			cols := tables.Transposed()
+
+			if cols != tables.Transposed() {
+				t.Error("Transposed() returned a different value the second time")
+			}
+
+			// F, w_tree, w_gate and w_crt, with the rows and columns of each.
+			checkTransposed(t, tables.F, cols.F, set.NMult, set.Lambda)
+			checkTransposed(t, tables.WTree, cols.WTree, set.Lambda, set.DeltaBits)
+			checkTransposed(t, tables.WGate, cols.WGate, set.Lambda, set.NMult)
+			checkTransposed(t, tables.WCRT, cols.WCRT, set.Lambda, set.DeltaBits)
+		})
+	}
+}
+
+// checkTransposed checks that cols has the size of a matrix of ncols columns of
+// nrows bits, that every bit of it is the bit of the row-major matrix, and that
+// the bits above nrows are clear.
+func checkTransposed(t *testing.T, matrix, cols []uint64, nrows, ncols int) {
+	t.Helper()
+
+	rowWords, colWords := words(ncols), words(nrows)
+
+	if len(cols) != ncols*colWords {
+		t.Fatalf("%dx%d: %d words, want %d", nrows, ncols, len(cols), ncols*colWords)
+	}
+
+	for col := range ncols {
+		for row := range colWords * wordBits {
+			var want uint64
+			if row < nrows {
+				want = matrix[row*rowWords+col/wordBits] >> (col % wordBits) & 1
+			}
+
+			if got := cols[col*colWords+row/wordBits] >> (row % wordBits) & 1; got != want {
+				t.Fatalf("%dx%d: bit %d of column %d is %d, want %d", nrows, ncols, row, col, got, want)
+			}
+		}
+	}
+}
+
 // TestDecodePanics checks that a blob of the wrong size is rejected, instead
 // of being read with wrong offsets.
 func TestDecodePanics(t *testing.T) {

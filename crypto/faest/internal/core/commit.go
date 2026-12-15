@@ -61,7 +61,7 @@ func (w *work) reconstruct(h *sha3.SHAKE, chall3, opening, c, cMult, hcom, delta
 	var deltaPrime, d [4]uint64
 
 	bytesToWords(deltaPrime[:], p.DeltaBits, chall3)
-	linalg.MulVec(d[:], p.Lambda, p.DeltaBits, p.Tables().WCRT, deltaPrime[:])
+	linalg.MulVec(d[:], p.Lambda, p.DeltaBits, p.Tables().Transposed().WCRT, deltaPrime[:])
 
 	for j := range p.Lambda / wordBits {
 		binary.LittleEndian.PutUint64(delta[8*j:], d[j])
@@ -119,7 +119,7 @@ func (w *work) masksUBar(uHi []byte) {
 			insertWordBits(uLow[:], p.ColumnOffset(t), bitsOfU, deg)
 		}
 
-		linalg.MulVec(bar[:], p.Lambda, p.DeltaBits, tab.WCRT, uLow[:])
+		linalg.MulVec(bar[:], p.Lambda, p.DeltaBits, tab.Transposed().WCRT, uLow[:])
 
 		uHigh := extractBits(uHi, m*p.WGrind, p.WGrind)
 
@@ -199,7 +199,7 @@ func (w *work) treeResidues() {
 //nolint:varnamelen // a port of the cited C, whose names and numbers are kept
 func (w *work) gateInputs() {
 	p := w.p
-	tab := p.Tables()
+	cols := p.Tables().Transposed()
 
 	for m := range nMask {
 		var ub [4]uint64
@@ -208,7 +208,7 @@ func (w *work) gateInputs() {
 			ub[j] = binary.LittleEndian.Uint64(w.uBar[m][8*j:])
 		}
 
-		linalg.MulVec(w.gateBits[m][:], p.NMult, p.Lambda, tab.F, ub[:])
+		linalg.MulVec(w.gateBits[m][:], p.NMult, p.Lambda, cols.F, ub[:])
 	}
 }
 
@@ -275,13 +275,13 @@ func (w *work) gateKeys(deltaPrime *[4]uint64, cMult []byte) {
 //nolint:varnamelen // a port of the cited C, whose names and numbers are kept
 func (w *work) masksTags(gates *[nMask][nMaskWords]uint64) {
 	p := w.p
-	tab := p.Tables()
+	cols := p.Tables().Transposed()
 
 	for m := range nMask {
 		var fromTree, fromGates [4]uint64
 
-		linalg.MulVec(fromTree[:], p.Lambda, p.DeltaBits, tab.WTree, w.residues[m][:])
-		linalg.MulVec(fromGates[:], p.Lambda, p.NMult, tab.WGate, gates[m][:])
+		linalg.MulVec(fromTree[:], p.Lambda, p.DeltaBits, cols.WTree, w.residues[m][:])
+		linalg.MulVec(fromGates[:], p.Lambda, p.NMult, cols.WGate, gates[m][:])
 
 		for i := range p.Lambda / wordBits {
 			binary.LittleEndian.PutUint64(w.vBar[m][8*i:], fromTree[i]^fromGates[i])

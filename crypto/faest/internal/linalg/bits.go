@@ -10,23 +10,6 @@ const (
 	matrixPairs = matrixBits / 2
 )
 
-// parity64 returns the XOR of the bits of word. It ports parity64
-// (src/faest/bits.h:13-26) with the portable fold, not bits.OnesCount64, which
-// on amd64 branches on the CPU's POPCNT flag.
-//
-//nolint:mnd // Each step folds the upper half of the word onto the lower half.
-//faest:ct
-func parity64(word uint64) uint64 {
-	word ^= word >> 32
-	word ^= word >> 16
-	word ^= word >> 8
-	word ^= word >> 4
-	word ^= word >> 2
-	word ^= word >> 1
-
-	return word & 1
-}
-
 // transposeStage is one pass of transpose64 (src/faest/bits.h:120-136): for
 // every pair of rows k and k+dist with bit dist of k clear, it swaps the
 // columns that mask selects in row k, shifted down by dist, with the same

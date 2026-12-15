@@ -63,14 +63,21 @@ func wbit(w []uint64, i int) uint64 {
 func TestMulVec(t *testing.T) {
 	t.Parallel()
 
-	for _, shape := range [][2]int{{1, 1}, {1, 64}, {64, 1}, {63, 65}, {64, 64}, {65, 129}, {130, 250}, {3, 704}} {
+	// The last four have the widths 6 and 7 of out, which only the wide kernel
+	// handles, and the empty products.
+	shapes := [][2]int{
+		{1, 1}, {1, 64}, {64, 1}, {63, 65}, {64, 64}, {65, 129}, {130, 250}, {3, 704},
+		{384, 192}, {448, 64}, {0, 5}, {5, 0},
+	}
+
+	for _, shape := range shapes {
 		t.Run(fmt.Sprintf("%dx%d", shape[0], shape[1]), func(t *testing.T) {
 			t.Parallel()
 
 			rng := newRNG(t)
 			nrows, ncols := shape[0], shape[1]
 
-			checkMulVec(t, nrows, ncols, randWords(rng, nrows*words(ncols), 64), rng)
+			checkMulVec(t, nrows, ncols, randWords(rng, nrows*words(ncols), 64), nil, rng)
 		})
 	}
 
@@ -78,14 +85,15 @@ func TestMulVec(t *testing.T) {
 		t.Run(set.KeygenName, func(t *testing.T) {
 			t.Parallel()
 
-			tbl := set.Tables()
+			tbl, cols := set.Tables(), set.Tables().Transposed()
 			rng := newRNG(t)
 
-			// The four products the protocol uses: f, w_tree, w_gate, w_crt.
-			checkMulVec(t, set.NMult, set.Lambda, tbl.F, rng)
-			checkMulVec(t, set.Lambda, set.DeltaBits, tbl.WTree, rng)
-			checkMulVec(t, set.Lambda, set.NMult, tbl.WGate, rng)
-			checkMulVec(t, set.Lambda, set.DeltaBits, tbl.WCRT, rng)
+			// The four products the protocol uses: f, w_tree, w_gate, w_crt,
+			// with the column-major tables of the parameter set.
+			checkMulVec(t, set.NMult, set.Lambda, tbl.F, cols.F, rng)
+			checkMulVec(t, set.Lambda, set.DeltaBits, tbl.WTree, cols.WTree, rng)
+			checkMulVec(t, set.Lambda, set.NMult, tbl.WGate, cols.WGate, rng)
+			checkMulVec(t, set.Lambda, set.DeltaBits, tbl.WCRT, cols.WCRT, rng)
 		})
 	}
 }
@@ -108,12 +116,43 @@ func refMulVec(matrix, vec []uint64, nrows, ncols int) []uint64 {
 	return out
 }
 
-// checkMulVec compares MulVec on a, with a random, an all-ones and a zero
-// vector, with the bit-by-bit product. The bits of a above ncols are cleared
-// first, because test shapes of a are random.
-func checkMulVec(tb testing.TB, nrows, ncols int, matrix []uint64, rng *rand.ChaCha8) {
-	tb.Helper()
+// rowMulVec is the product of the row-major matrix with vec that MulVec
+// replaced, mul_vec of libfaest (bits.h:70-83): the parity of the AND of each
+// row with vec.
+func rowMulVec(matrix, vec []uint64, nrows, ncols int) []uint64 {
+	rowWords := words(ncols)
+	out := make([]uint64, words(nrows))
 
+	for row := range nrows {
+		var acc uint64
+
+		for col, word := range matrix[row*rowWords : (row+1)*rowWords] {
+			acc ^= word & vec[col]
+		}
+
+		out[row/64] |= uint64(bits.OnesCount64(acc)&1) << (row % 64)
+	}
+
+	return out
+}
+
+// transposeRef returns the columns of the row-major matrix, bit by bit.
+func transposeRef(matrix []uint64, nrows, ncols int) []uint64 {
+	rowWords, colWords := words(ncols), words(nrows)
+	cols := make([]uint64, ncols*colWords)
+
+	for row := range nrows {
+		for col := range ncols {
+			cols[col*colWords+row/64] |= wbit(matrix[row*rowWords:], col) << (row % 64)
+		}
+	}
+
+	return cols
+}
+
+// clearHighBits returns a copy of the row-major matrix with the bits of each row
+// above ncols cleared.
+func clearHighBits(matrix []uint64, nrows, ncols int) []uint64 {
 	rowWords := words(ncols)
 	matrix = slices.Clone(matrix)
 
@@ -121,6 +160,27 @@ func checkMulVec(tb testing.TB, nrows, ncols int, matrix []uint64, rng *rand.Cha
 		for row := range nrows {
 			matrix[row*rowWords+rowWords-1] &= 1<<(ncols%64) - 1
 		}
+	}
+
+	return matrix
+}
+
+// checkMulVec compares MulVec on the matrix, with a random, an all-ones and a
+// zero vector, with the bit-by-bit product and with the row-major product of
+// libfaest. cols is the column-major form of the matrix, which a nil cols
+// derives from it, so that the test can also check the tables of the parameter
+// sets, whose derivation is under test. The bits of the matrix above ncols are
+// cleared first, because test shapes are random.
+func checkMulVec(tb testing.TB, nrows, ncols int, matrix, cols []uint64, rng *rand.ChaCha8) {
+	tb.Helper()
+
+	rowWords := words(ncols)
+	matrix = clearHighBits(matrix, nrows, ncols)
+
+	if cols == nil {
+		cols = transposeRef(matrix, nrows, ncols)
+	} else if want := transposeRef(matrix, nrows, ncols); !slices.Equal(cols, want) {
+		tb.Fatalf("columns of the %dx%d matrix differ from its transpose", nrows, ncols)
 	}
 
 	ones := slices.Repeat([]uint64{^uint64(0)}, rowWords)
@@ -136,16 +196,40 @@ func checkMulVec(tb testing.TB, nrows, ncols int, matrix []uint64, rng *rand.Cha
 		out[0] = ^uint64(0)
 		out[len(out)-1] = 0xdeadbeef
 
-		MulVec(out, nrows, ncols, matrix, vec)
+		MulVec(out, nrows, ncols, cols, vec)
 
 		if got, want := out[:words(nrows)], refMulVec(matrix, vec, nrows, ncols); !slices.Equal(got, want) {
 			tb.Fatalf("%s vector: product of %dx%d = %x, want %x", name, nrows, ncols, got, want)
 		}
 
+		if got, want := out[:words(nrows)], rowMulVec(matrix, vec, nrows, ncols); !slices.Equal(got, want) {
+			tb.Fatalf("%s vector: product of %dx%d = %x, row-major product %x", name, nrows, ncols, got, want)
+		}
+
 		if out[len(out)-1] != 0xdeadbeef {
 			tb.Errorf("%s vector: MulVec wrote past words(nrows)", name)
 		}
+
+		if !ignoresHighBits(nrows, ncols, cols, vec, out[:words(nrows)]) {
+			tb.Errorf("%s vector: MulVec read the bits of vec above ncols", name)
+		}
 	}
+}
+
+// ignoresHighBits reports whether MulVec gives the same product, want, when the
+// bits of vec above ncols are set. It reads only the first ncols bits.
+func ignoresHighBits(nrows, ncols int, cols, vec, want []uint64) bool {
+	if ncols%64 == 0 {
+		return true
+	}
+
+	dirty := slices.Clone(vec)
+	dirty[len(dirty)-1] |= ^uint64(0) << (ncols % 64)
+
+	got := make([]uint64, words(nrows))
+	MulVec(got, nrows, ncols, cols, dirty)
+
+	return slices.Equal(got, want)
 }
 
 func TestMulVecPanics(t *testing.T) {
@@ -156,9 +240,9 @@ func TestMulVecPanics(t *testing.T) {
 		out  []uint64
 		a, x []uint64
 	}{
-		{"short out", make([]uint64, 0), make([]uint64, 2), make([]uint64, 1)},
-		{"short a", make([]uint64, 1), make([]uint64, 1), make([]uint64, 1)},
-		{"short x", make([]uint64, 1), make([]uint64, 2), make([]uint64, 0)},
+		{"short out", make([]uint64, 0), make([]uint64, 64), make([]uint64, 1)},
+		{"short a", make([]uint64, 1), make([]uint64, 63), make([]uint64, 1)},
+		{"short x", make([]uint64, 1), make([]uint64, 64), make([]uint64, 0)},
 	}
 
 	for _, test := range tests {
@@ -173,18 +257,6 @@ func TestMulVecPanics(t *testing.T) {
 
 			MulVec(test.out, 2, 64, test.a, test.x)
 		})
-	}
-}
-
-func TestParity64(t *testing.T) {
-	t.Parallel()
-
-	rng := newRNG(t)
-
-	for _, x := range []uint64{0, 1, 1 << 63, ^uint64(0), 0x8000000000000001, rng.Uint64(), rng.Uint64()} {
-		if got, want := parity64(x), uint64(bits.OnesCount64(x)&1); got != want {
-			t.Errorf("parity64(%#x) = %d, want %d", x, got, want)
-		}
 	}
 }
 

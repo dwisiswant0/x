@@ -25,7 +25,24 @@ type Tables struct {
 	MTree                    []uint64
 	TreeModuli               []uint16
 
-	wcrtM4R func() []uint16
+	wcrtM4R    func() []uint16
+	transposed func() *Transposed
+}
+
+// Transposed holds the four matrices that multiply a vector, F, WTree, WGate
+// and WCRT, column by column: column c of a matrix of nrows rows is the
+// ceil(nrows/64) words at [c*ceil(nrows/64):], with bit r of the column at bit
+// r%64 of word r/64, and the bits above nrows are zero. The sizes are the
+// nrows by ncols of linalg.MulVec's products: F is NMult by lambda, WTree and
+// WCRT are lambda by DeltaBits and WGate is lambda by NMult.
+type Transposed struct {
+	F, WTree, WGate, WCRT []uint64
+}
+
+// Transposed returns the column-major copies of the matrices, which are derived
+// on first use and shared. Callers must not modify them.
+func (t *Tables) Transposed() *Transposed {
+	return t.transposed()
 }
 
 // WCRTM4R returns the m4r offsets of WCRT, which libfaest's tables.c lists as
@@ -94,11 +111,20 @@ func decodeTables(name string, b []byte, lambda, delta, tau, nMult int) *Tables 
 		MTree:      rdr.u64s("m_tree", words(delta+1)),
 		TreeModuli: rdr.u16s("moduli", tau),
 		wcrtM4R:    nil,
+		transposed: nil,
 	}
 
 	rdr.done()
 
 	tables.wcrtM4R = sync.OnceValue(func() []uint16 { return m4rOffsets(tables.WCRT, delta) })
+	tables.transposed = sync.OnceValue(func() *Transposed {
+		return &Transposed{
+			F:     transposeBits(tables.F, nMult, lambda),
+			WTree: transposeBits(tables.WTree, lambda, delta),
+			WGate: transposeBits(tables.WGate, lambda, nMult),
+			WCRT:  transposeBits(tables.WCRT, lambda, delta),
+		}
+	})
 
 	return tables
 }
@@ -128,6 +154,24 @@ func m4rOffsets(matrix []uint64, n int) []uint16 {
 	}
 
 	return offsets
+}
+
+// transposeBits returns the columns of a matrix of nrows rows and ncols
+// columns, which is stored row by row in ceil(ncols/64) words each, as
+// Transposed describes. It runs once for each matrix, on public data, so it
+// goes bit by bit.
+func transposeBits(matrix []uint64, nrows, ncols int) []uint64 {
+	rowWords, colWords := words(ncols), words(nrows)
+	cols := make([]uint64, ncols*colWords)
+
+	for row := range nrows {
+		for col := range ncols {
+			bit := matrix[row*rowWords+col/wordBits] >> (col % wordBits) & 1
+			cols[col*colWords+row/wordBits] |= bit << (row % wordBits)
+		}
+	}
+
+	return cols
 }
 
 // reader consumes a blob front to back and panics when the blob doesn't match

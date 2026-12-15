@@ -50,35 +50,198 @@ func groups(n int) int {
 	return (n + groupBits - 1) / groupBits
 }
 
-// MulVec sets out to the product of the matrix with the vector vec over GF(2).
-// The matrix has nrows rows and ncols columns, stored row by row in
-// words(ncols) little-endian words each, with bit c of a row at bit c%64 of word
-// c/64. The vector has words(ncols) words and out has words(nrows); bit i of
-// out is the parity of row i ANDed with vec. MulVec does not mask vec, so the
-// bits of the matrix above ncols must be zero, as they are in the tables of a
-// parameter set. It panics if a slice is too short. MulVec ports mul_vec
-// (src/faest/bits.h:70-83).
+// MulVec sets out to the product of a matrix with the vector vec over GF(2).
+// The matrix has nrows rows and ncols columns and is given column by column, as
+// params.Tables.Transposed holds it: column c is the words(nrows) words at
+// cols[c*words(nrows):], with bit r of the column at bit r%64 of word r/64. The
+// vector has words(ncols) words and out has words(nrows); bit r of out is the
+// parity of row r ANDed with vec, which is the XOR of the columns c with bit c
+// of vec set. The bits of the columns above nrows must be zero, as they are in
+// the tables of a parameter set, so that out has no stray bits. MulVec reads
+// only the first ncols bits of vec. It panics if a slice is too short. It
+// replaces mul_vec (src/faest/bits.h:70-83), which folds each row's AND with
+// vec into a parity, with the transposed product that has no fold.
 //
-// The matrix is public and vec is secret. The only operations on vec are AND
-// and XOR, so the running time does not depend on its value.
-func MulVec(out []uint64, nrows, ncols int, matrix, vec []uint64) {
-	rowWords := words(ncols)
+// The matrix is public and vec is secret. The only operations on vec are the
+// shift and the arithmetic negation that turn each of its bits into a mask, the
+// AND of the mask with a column and the XOR into the running product, so the
+// running time does not depend on its value: the loop bounds are the public
+// nrows and ncols, and no address or branch comes from vec.
+//
+//nolint:mnd // the widths of the kernels
+func MulVec(out []uint64, nrows, ncols int, cols, vec []uint64) {
+	width := words(nrows)
 
-	if nrows < 0 || ncols < 0 || len(out) < words(nrows) || len(matrix) < nrows*rowWords || len(vec) < rowWords {
+	if nrows < 0 || ncols < 0 || len(out) < width || len(cols) < ncols*width || len(vec) < words(ncols) {
 		panic("linalg: matrix-vector size mismatch")
 	}
 
-	clear(out[:words(nrows)])
+	out, vec = out[:width], vec[:words(ncols)]
 
-	for row := range nrows {
-		var acc uint64
-
-		for col, word := range matrix[row*rowWords : (row+1)*rowWords] {
-			acc ^= word & vec[col]
-		}
-
-		out[row/wordBits] |= parity64(acc) << (row % wordBits)
+	// The products of the protocol have a width of 2, 3 or 4 words (lambda
+	// rows), or 5, 8 or 11 (NMult rows). A constant width turns the
+	// multiplication of the column address into a shift, which saves 10% to
+	// 20% of the time at 3 and 4 words, so those widths have kernels of their
+	// own.
+	switch width {
+	case 2:
+		mulCols2(out, ncols, cols, vec)
+	case 3:
+		mulCols3(out, ncols, cols, vec)
+	case 4:
+		mulCols4(out, ncols, cols, vec)
+	default:
+		mulColsWide(out, width, ncols, cols, vec)
 	}
+}
+
+// colMask returns an all-ones word if bit 0 of word is set and zero if it is
+// clear. It has no branch.
+func colMask(word uint64) uint64 {
+	return -(word & 1)
+}
+
+// mulCols2, mulCols3 and mulCols4 are the products of columns of 2, 3 and 4
+// words, and mulStripe4, mulStripe3 and mulStripe1 the products of 4, 3 and 1
+// words of the columns of a wider matrix, from word first of each column, which
+// are width words apart. The kernels write the words of the product to out at
+// the end. Until then they are locals, which the compiler may spill to the
+// stack, as it does with some of them and with the current word of vec on
+// amd64; no wipe reaches such copies. ncols is public and vec has words(ncols)
+// words. Each bit of vec goes through colMask and a shift and nothing else.
+
+func mulCols2(out []uint64, ncols int, cols, vec []uint64) {
+	var sum0, sum1 uint64
+
+	idx := 0
+
+	for _, word := range vec {
+		for range min(wordBits, ncols-idx) {
+			col, mask := (*[2]uint64)(cols[2*idx:]), colMask(word)
+			sum0 ^= col[0] & mask
+			sum1 ^= col[1] & mask
+			word >>= 1
+			idx++
+		}
+	}
+
+	out[0], out[1] = sum0, sum1
+}
+
+func mulCols3(out []uint64, ncols int, cols, vec []uint64) {
+	var sum0, sum1, sum2 uint64
+
+	idx := 0
+
+	for _, word := range vec {
+		for range min(wordBits, ncols-idx) {
+			col, mask := (*[3]uint64)(cols[3*idx:]), colMask(word)
+			sum0 ^= col[0] & mask
+			sum1 ^= col[1] & mask
+			sum2 ^= col[2] & mask
+			word >>= 1
+			idx++
+		}
+	}
+
+	out[0], out[1], out[2] = sum0, sum1, sum2
+}
+
+func mulCols4(out []uint64, ncols int, cols, vec []uint64) {
+	var sum0, sum1, sum2, sum3 uint64
+
+	idx := 0
+
+	for _, word := range vec {
+		for range min(wordBits, ncols-idx) {
+			col, mask := (*[4]uint64)(cols[4*idx:]), colMask(word)
+			sum0 ^= col[0] & mask
+			sum1 ^= col[1] & mask
+			sum2 ^= col[2] & mask
+			sum3 ^= col[3] & mask
+			word >>= 1
+			idx++
+		}
+	}
+
+	out[0], out[1], out[2], out[3] = sum0, sum1, sum2, sum3
+}
+
+// mulColsWide is the product for the other widths of out, with 4 words at a
+// time and then the 1 to 3 that remain.
+//
+//nolint:mnd // the widths of the stripes
+func mulColsWide(out []uint64, width, ncols int, cols, vec []uint64) {
+	first := 0
+
+	for ; width-first >= 4; first += 4 {
+		mulStripe4(out, cols, width, first, ncols, vec)
+	}
+
+	if width-first == 3 {
+		mulStripe3(out, cols, width, first, ncols, vec)
+
+		return
+	}
+
+	for ; first < width; first++ {
+		mulStripe1(out, cols, width, first, ncols, vec)
+	}
+}
+
+func mulStripe4(out, cols []uint64, width, first, ncols int, vec []uint64) {
+	var sum0, sum1, sum2, sum3 uint64
+
+	idx := 0
+
+	for _, word := range vec {
+		for range min(wordBits, ncols-idx) {
+			col, mask := (*[4]uint64)(cols[idx*width+first:]), colMask(word)
+			sum0 ^= col[0] & mask
+			sum1 ^= col[1] & mask
+			sum2 ^= col[2] & mask
+			sum3 ^= col[3] & mask
+			word >>= 1
+			idx++
+		}
+	}
+
+	out[first], out[first+1], out[first+2], out[first+3] = sum0, sum1, sum2, sum3
+}
+
+func mulStripe3(out, cols []uint64, width, first, ncols int, vec []uint64) {
+	var sum0, sum1, sum2 uint64
+
+	idx := 0
+
+	for _, word := range vec {
+		for range min(wordBits, ncols-idx) {
+			col, mask := (*[3]uint64)(cols[idx*width+first:]), colMask(word)
+			sum0 ^= col[0] & mask
+			sum1 ^= col[1] & mask
+			sum2 ^= col[2] & mask
+			word >>= 1
+			idx++
+		}
+	}
+
+	out[first], out[first+1], out[first+2] = sum0, sum1, sum2
+}
+
+func mulStripe1(out, cols []uint64, width, first, ncols int, vec []uint64) {
+	var sum uint64
+
+	idx := 0
+
+	for _, word := range vec {
+		for range min(wordBits, ncols-idx) {
+			sum ^= cols[idx*width+first] & colMask(word)
+			word >>= 1
+			idx++
+		}
+	}
+
+	out[first] = sum
 }
 
 // liftChunks returns the number of 64-bit words of one column that the
