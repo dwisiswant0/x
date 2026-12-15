@@ -347,16 +347,25 @@ var kernelSlots = []kslot{
 	{
 		name: "absorb",
 		shapes: func() []kshape {
-			out := make([]kshape, 0, 14)
+			out := make([]kshape, 0, 36)
 
 			for _, rate := range []int{168, 136} {
-				for _, count := range []int{1, 5, 33} {
+				// 7, 8, 9 and 15 are the remainders of the 8-state groups of the
+				// avx512 kernel, and 4, 5 and 9 blocks are its chunk boundaries.
+				for _, count := range []int{1, 5, 7, 8, 9, 15, 33} {
 					for _, nblocks := range []int{1, 3} {
 						out = append(out, kshape{
 							name: fmt.Sprintf("r%d/n%d/b%d", rate, count, nblocks), rate: rate, count: count,
 							nblocks: nblocks, pad: 96,
 						})
 					}
+				}
+
+				for _, nblocks := range []int{4, 5, 9} {
+					out = append(out, kshape{
+						name: fmt.Sprintf("r%d/n9/b%d", rate, nblocks), rate: rate, count: 9,
+						nblocks: nblocks, pad: 96,
+					})
 				}
 			}
 
@@ -376,7 +385,7 @@ var kernelSlots = []kslot{
 		},
 		vary: func(s kshape, x, y uint16) kshape {
 			// Any multiple of 8 below 200 is a valid rate.
-			s.count, s.nblocks = cycle(s.count, 1, 40, x), cycle(s.nblocks, 1, 4, y)
+			s.count, s.nblocks = cycle(s.count, 1, 40, x), cycle(s.nblocks, 1, 9, y)
 			s.rate = 8 * cycle(s.rate/8, 1, 24, y>>8)
 
 			return s
@@ -386,9 +395,9 @@ var kernelSlots = []kslot{
 	{
 		name: "permute",
 		shapes: func() []kshape {
-			out := make([]kshape, 0, 5)
+			out := make([]kshape, 0, 9)
 
-			for _, count := range []int{1, 3, 16, 17, 64} {
+			for _, count := range []int{1, 3, 7, 8, 9, 15, 16, 17, 64} {
 				out = append(out, kshape{name: fmt.Sprintf("n%d", count), count: count})
 			}
 

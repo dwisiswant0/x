@@ -16,6 +16,7 @@ package main
 
 //go:generate go run . -unit aes -out ../../internal/aes/prg_amd64.s
 //go:generate go run . -unit keccak -out ../../internal/keccak/keccak_amd64.s
+//go:generate go run . -unit keccak-avx512 -out ../../internal/keccak/keccak_avx512_amd64.s
 //go:generate go run . -unit linalg -out ../../internal/linalg/linalg_amd64.s
 //go:generate go run . -unit gf -out ../../internal/gf/gf_amd64.s
 //go:generate go run . -unit core -out ../../internal/core/qs_amd64.s
@@ -34,7 +35,10 @@ import (
 	"go.dw1.io/x/crypto/faest/internal/cpu" //nolint:depguard // depguard has no allowlist without a config
 )
 
-const internalPath = "go.dw1.io/x/crypto/faest/internal/"
+const (
+	internalPath = "go.dw1.io/x/crypto/faest/internal/"
+	keccakPkg    = "keccak"
+)
 
 // unit is one generated file and the generator of its kernels.
 type unit struct {
@@ -51,7 +55,10 @@ type unit struct {
 //nolint:gochecknoglobals // a read-only registry, as the tier tables are
 var units = map[string]unit{
 	"aes":    {pkg: "aes", path: "internal/aes/prg_amd64.s", isas: cpu.AESNI().ISAs(), gen: genAES},
-	"keccak": {pkg: "keccak", path: "internal/keccak/keccak_amd64.s", isas: cpu.AESNI().ISAs(), gen: genKeccak},
+	"keccak": {pkg: keccakPkg, path: "internal/keccak/keccak_amd64.s", isas: cpu.AESNI().ISAs(), gen: genKeccak},
+	"keccak-avx512": {
+		pkg: keccakPkg, path: "internal/keccak/keccak_avx512_amd64.s", isas: cpu.AVX512().ISAs(), gen: genKeccakAVX512,
+	},
 	"linalg": {pkg: "linalg", path: "internal/linalg/linalg_amd64.s", isas: cpu.AESNI().ISAs(), gen: genLinalg},
 	"gf":     {pkg: "gf", path: "internal/gf/gf_amd64.s", isas: cpu.AESNI().ISAs(), gen: genGF},
 	"core":   {pkg: "core", path: "internal/core/qs_amd64.s", isas: cpu.AESNI().ISAs(), gen: genQS},

@@ -131,11 +131,12 @@ func TestUnitsUseTheirTiersPredicate(t *testing.T) {
 	t.Parallel()
 
 	owner := map[string]cpu.Set{
-		"internal/aes/prg_amd64.s":       cpu.AESNI(),
-		"internal/gf/gf_amd64.s":         cpu.AESNI(),
-		"internal/linalg/linalg_amd64.s": cpu.AESNI(),
-		"internal/core/qs_amd64.s":       cpu.AESNI(),
-		"internal/keccak/keccak_amd64.s": cpu.AESNI(),
+		"internal/aes/prg_amd64.s":              cpu.AESNI(),
+		"internal/gf/gf_amd64.s":                cpu.AESNI(),
+		"internal/linalg/linalg_amd64.s":        cpu.AESNI(),
+		"internal/core/qs_amd64.s":              cpu.AESNI(),
+		"internal/keccak/keccak_amd64.s":        cpu.AESNI(),
+		"internal/keccak/keccak_avx512_amd64.s": cpu.AVX512(),
 	}
 
 	for name, file := range units {
@@ -219,6 +220,10 @@ func TestScratchSizes(t *testing.T) {
 
 	if got, want := goConst(t, "../../internal/keccak/keccak_amd64.go", "ScratchAVX2"), scratchKC; got != want {
 		t.Errorf("keccak.ScratchAVX2 = %d, the generator lays out %d", got, want)
+	}
+
+	if got, want := goConst(t, "../../internal/keccak/keccak_avx512_amd64.go", "ScratchAVX512"), scratchKC8; got != want {
+		t.Errorf("keccak.ScratchAVX512 = %d, the generator lays out %d", got, want)
 	}
 
 	if got, want := goConst(t, "../../internal/core/qs_amd64.go", "scratchQS"), scratchQS; got != want {

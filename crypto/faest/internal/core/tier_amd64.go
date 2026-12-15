@@ -49,6 +49,7 @@ func aesniScratch(*params.Params) int {
 var avx512Kernels = func() *kernels {
 	k := *aesniKernels
 	k.scratchNeed = avx512Scratch
+	k.absorb, k.permute = keccak.AbsorbAVX512, keccak.PermuteAVX512
 
 	return &k
 }()
@@ -56,7 +57,7 @@ var avx512Kernels = func() *kernels {
 // avx512Scratch is the scratch that the kernels of the avx512 table need. The
 // table still holds aesni kernels, so it covers theirs.
 func avx512Scratch(p *params.Params) int {
-	return aesniScratch(p)
+	return max(aesniScratch(p), keccak.ScratchAVX512)
 }
 
 // archTiers lists the amd64 tiers in the order libfaest picks them
