@@ -26,10 +26,12 @@ type gfGen struct {
 	f      *fieldGen
 	lambda int
 	lb     int
+	// streams is the number of Horner streams that the kernels loop over.
+	streams int
 }
 
 func newGFGen(e *emitter, lambda int) *gfGen {
-	return &gfGen{e: e, f: &fieldGen{e: e, lambda: lambda}, lambda: lambda, lb: lambda / 8}
+	return &gfGen{e: e, f: &fieldGen{e: e, lambda: lambda}, lambda: lambda, lb: lambda / 8, streams: streams}
 }
 
 // leafPoly is the field polynomial of GF(2^(3*lambda)) without its leading
@@ -347,13 +349,13 @@ func (g *gfGen) stagedPhase(count, name string) {
 	e.label(skip)
 }
 
-// streamLoop emits body once for each of the five streams, with the record in
+// streamLoop emits body once for each of the streams, with the record in
 // R10, under the label name.
 func (g *gfGen) streamLoop(name string, body func()) {
 	e := g.e
 
 	e.opf("MOVD R4, R10")
-	e.opf("MOVD $%d, R11", streams)
+	e.opf("MOVD $%d, R11", g.streams)
 	e.label(name)
 	body()
 	e.opf("ADD $%d, R10, R10", recSize)

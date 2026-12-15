@@ -32,6 +32,7 @@ type unit struct {
 var units = []unit{
 	{"internal/aes/prg_arm64.s", false, genAES},
 	{"internal/gf/gf_arm64.s", false, genGF},
+	{"internal/core/qs_arm64.s", true, genQS},
 }
 
 func main() {

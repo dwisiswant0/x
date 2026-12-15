@@ -36,9 +36,9 @@ var (
 		lift:          genericSign.lift,
 		gateLabels:    genericSign.gateLabels,
 		qsSetup:       qsSetupGeneric,
-		qsHorner:      qsHornerGeneric,
+		qsHorner:      qsHornerNEON,
 		qsKeySchedule: qsKeyScheduleGeneric,
-		qsRound:       qsRoundGeneric,
+		qsRound:       qsRoundNEON,
 	}
 
 	// neonAES is the neon_aes tier: Advanced SIMD with the AES and PMULL
@@ -49,5 +49,5 @@ var (
 // neonScratch returns the scratch that the kernels of the neon_aes tier need
 // for a run of the set p.
 func neonScratch(*params.Params) int {
-	return max(aes.ScratchNEON, gf.ScratchNEON)
+	return max(aes.ScratchNEON, gf.ScratchNEON, qsScratchNEON)
 }

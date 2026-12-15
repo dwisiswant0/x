@@ -121,11 +121,8 @@ func (f *fieldGen) load32(lo, hi int, base string, off int) {
 	}
 }
 
-// store32 stores a 32-byte slot.
-//
+// store32 stores a 32-byte slot. The hi register of lambda 128 isn't stored:
 // the slot's bytes past 16 stay zero.
-//
-//nolint:unparam // the QS kernels store through other registers The hi register of lambda 128 isn't stored:
 func (f *fieldGen) store32(lo, hi int, base string, off int) {
 	f.e.opf("FMOVQ %s, %d(%s)", fq(lo), off, base)
 
