@@ -14,4 +14,6 @@ require (
 	golang.org/x/tools v0.54.0 // indirect
 )
 
+// The generators load the stubs of, and import internal/cpu from, the module
+// that holds them.
 replace go.dw1.io/x/crypto/faest => ../

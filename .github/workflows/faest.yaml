@@ -83,7 +83,7 @@ jobs:
           cache: false
       - run: go test -short ./...
         env:
-          FAEST_WANT_DEFAULT: generic
+          FAEST_WANT_DEFAULT: neon_aes
 
   # Check the tier that Default picks on amd64. TestDefaultTierGODEBUG covers
   # the fallback when a CPU feature is switched off, and every job that tests
