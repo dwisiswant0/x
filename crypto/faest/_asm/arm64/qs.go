@@ -24,6 +24,9 @@ import (
 // reduces them into qsState.acc, once for the whole round. The caller clears the
 // accumulators before the first stage.
 
+// rKeyByte is the register that holds the address of a key byte.
+const rKeyByte = "R10"
+
 const (
 	qsAccStride = 144
 	qsKeyBase   = 8 * qsAccStride
@@ -1097,6 +1100,216 @@ func (g *qsGen) horner() {
 	e.opf("RET")
 }
 
+// keySched emits the stage of the key schedule's S-boxes:
+// qsKS<lambda><side>(s, work, kj, idx, n). For each of the n S-boxes it takes
+// the byte x = keys[idx[i]] and the byte tmp[i] before the affine map, and
+// absorbs the constraints x2*y1 and x1*y2, where x1 and x2 are the first two
+// conjugates of x and y1 and y2 those of y, the byte after the affine map is
+// undone (qs.h:568-620). The weights are those of constraints 1+2i and 2+2i.
+//
+//nolint:cyclop,funlen // the straight-line text of one kernel
+func (g *qsGen) keySched() {
+	e, f := g.e, g.f
+	name := fmt.Sprintf("qsKS%d%s", g.lambda, g.side())
+	fn := e.text(name, ptr("s"), ptr("work"), ptr("kj"), ptr("idx"), num("n"))
+
+	g.begin()
+	e.load(fn, "s", "R0")
+	e.load(fn, "work", "R1")
+	e.load(fn, "kj", "R3")
+	e.load(fn, "idx", "R4")
+	e.load(fn, "n", "R6")
+
+	e.opf("ADD $qsState_weight+%d, R0, R5", fvBytes)
+	e.opf("ADD $qsState_keys, R0, R8")
+	e.opf("ADD $qsState_tmp, R0, R12")
+	e.opf("ADD $qsState_delta, R0, R15")
+	f.setup()
+
+	// The tags of the conjugates 0 and 1 of the other bits, as keys.
+	var lift [2][]term
+
+	for j := range 2 {
+		for b := 1; b < 8; b++ {
+			lift[j] = append(lift[j], term{ref{rKeyByte, fvBytes * b}, g.memoKey(ref{"R3", fvBytes * (8*j + b)})})
+		}
+	}
+
+	e.label("byte")
+	e.opf("MOVBU.P 1(R4), R10")
+	e.opf("MOVD $%d, R11", qsByteSize)
+	e.opf("MUL R11, R10, R10")
+	e.opf("ADD R8, R10, R10")
+
+	// x1 and x2: conjugates 0 and 1 of the key byte.
+	var x1, x2, y1, y2 []int
+
+	for j, dst := range []*[]int{&x1, &x2} {
+		tag := ref{"R10", 0}
+		t0 := g.slot()
+
+		g.dot(t0, lift[j], &tag)
+
+		*dst = []int{t0}
+	}
+
+	if g.prove {
+		e.opf("MOVBU %d(R10), R13", qsValueOff)
+		g.masks("R13")
+
+		for j, dst := range []*[]int{&x1, &x2} {
+			t1 := g.slot()
+
+			g.selSum(t1, ref{"R3", fvBytes * 8 * j})
+
+			*dst = append(*dst, t1)
+		}
+	}
+
+	// y: the byte before the affine map is undone.
+	var tags [8]int
+
+	for i := range tags {
+		tags[i] = g.slot()
+
+		f.load(qsX, qsX+1, "R12", fvBytes*((i+7)%8))
+		f.load(qsY, qsY+1, "R12", fvBytes*((i+5)%8))
+		g.vxor(qsX, qsX, qsY)
+		f.load(qsY, qsY+1, "R12", fvBytes*((i+2)%8))
+		g.vxor(qsX, qsX, qsY)
+
+		if !g.prove && (i == 0 || i == 2) {
+			f.load(qsY, qsY+1, "R15", 0)
+			g.vxor(qsX, qsX, qsY)
+		}
+
+		g.st(tags[i])
+	}
+
+	for j, dst := range []*[]int{&y1, &y2} {
+		var terms []term
+
+		for b := 1; b < 8; b++ {
+			terms = append(terms, term{slotRef(tags[b]), g.memoKey(ref{"R3", fvBytes * (8*j + b)})})
+		}
+
+		t0 := g.slot()
+		tag0 := slotRef(tags[0])
+
+		g.dot(t0, terms, &tag0)
+
+		*dst = []int{t0}
+	}
+
+	if g.prove {
+		// y.v = rotl(v, 1) ^ rotl(v, 3) ^ rotl(v, 6) ^ 0x05
+		e.opf("MOVBU %d(R12), R13", qsValueOff)
+		g.rotMix("R13", "R14")
+		g.masks("R14")
+
+		for j, dst := range []*[]int{&y1, &y2} {
+			t1 := g.slot()
+
+			g.selSum(t1, ref{"R3", fvBytes * 8 * j})
+
+			*dst = append(*dst, t1)
+		}
+	}
+
+	a := g.polyProd(1, polyTerm{x2, y1})
+	b := g.polyProd(1, polyTerm{x1, y2})
+
+	// The linear coefficient: the product's, which only the prover has, plus the
+	// tag of the factor that the other side's constant multiplies.
+	la, lb := x1[0], y1[0]
+
+	if g.prove {
+		la, lb = g.slot(), g.slot()
+
+		g.xor(la, a[1], x1[0])
+		g.xor(lb, b[1], y1[0])
+	}
+
+	wa, wb := g.memoKey(ref{"R5", 0}), g.memoKey(ref{"R5", fvBytes})
+
+	g.absorb(5, slotRef(a[0]), wa)
+	g.absorb(6, slotRef(la), wa)
+	g.absorb(5, slotRef(b[0]), wb)
+	g.absorb(6, slotRef(lb), wb)
+
+	e.opf("ADD $%d, R5, R5", 2*fvBytes)
+	e.opf("ADD $%d, R12, R12", qsByteSize)
+	g.loop()
+	e.opf("RET")
+	g.end(name)
+}
+
+// rotMix sets dst to rotl(v, 1) ^ rotl(v, 3) ^ rotl(v, 6) ^ 0x05 for the byte
+// in src, which the inverse affine map of the S-box does to a value. It uses
+// R9 to R11.
+func (g *qsGen) rotMix(src, dst string) {
+	e := g.e
+
+	e.opf("ORR %s<<8, %s, R9", src, src)
+	e.opf("UBFX $7, R9, $8, %s", dst)
+	e.opf("UBFX $5, R9, $8, R10")
+	e.opf("EOR R10, %s, %s", dst, dst)
+	e.opf("UBFX $2, R9, $8, R10")
+	e.opf("EOR R10, %s, %s", dst, dst)
+	e.opf("EOR $5, %s, %s", dst, dst)
+}
+
+// weights emits qsWeights<lambda>(chall2, weight, m, r0sM, r1tM, work), the
+// weights of the constraints from the challenge: the weight of constraint k is
+// r0*s^(m-1-k) + r1*t^(m-1-k), for the points s and t of chall2, and the
+// products r0*s^m and r1*t^m are the weights beyond the last constraint
+// (qs.h:775-802). It writes weight[m-1], weight[m-2] and so on, in 32 bytes
+// each. The challenge is public, so the work area only holds the two keys.
+func (g *qsGen) weights() {
+	e, f := g.e, g.f
+	lb := g.lambda / 8
+	name := fmt.Sprintf("qsWeights%d", g.lambda)
+	fn := e.text(name, ptr("chall2"), ptr("weight"), num("m"), ptr("r0sM"), ptr("r1tM"), ptr("work"))
+
+	e.load(fn, "chall2", "R2")
+	e.load(fn, "weight", "R3")
+	e.load(fn, "m", "R6")
+	e.load(fn, "r0sM", "R4")
+	e.load(fn, "r1tM", "R5")
+	e.load(fn, "work", "R1")
+	f.setup()
+
+	// r0 and r1 in V0 to V3, and the keys of the points z0 and z1. The point z1
+	// has 8 bytes.
+	f.load(0, 1, "R2", 0)
+	f.load(2, 3, "R2", lb)
+	f.load(4, 5, "R2", 2*lb)
+	f.prepare(4, 5, "R1", qsKeyBase)
+	e.opf("FMOVD %d(R2), %s", 3*lb, fq(4))
+
+	if f.hasHi() {
+		e.opf("VEOR %s, %s, %s", vb(5), vb(5), vb(5))
+	}
+
+	f.prepare(4, 5, "R1", qsKeyBase+fkBytes)
+	e.opf("SUB $1, R6, R7")
+	e.opf("ADD R7<<5, R3, R7")
+	e.label("byte")
+	g.vxor(6, 0, 2)
+	g.storeTag(6, "R7", 0)
+	f.zeroW()
+	f.mulAdd(0, 1, "R1", qsKeyBase)
+	f.reduce(0, 1)
+	f.zeroW()
+	f.mulAdd(2, 3, "R1", qsKeyBase+fkBytes)
+	f.reduce(2, 3)
+	e.opf("SUB $%d, R7, R7", fvBytes)
+	g.loop()
+	g.storeTag(0, "R4", 0)
+	g.storeTag(2, "R5", 0)
+	e.opf("RET")
+}
+
 // genQS writes the kernels of internal/core.
 func genQS(e *emitter) {
 	e.rawf("%s", qsIndexTables())
@@ -1109,12 +1322,14 @@ func genQS(e *emitter) {
 			g.fwd()
 			g.inv()
 			g.horner()
+			g.keySched()
 		}
 
 		g := newQSGen(e, lambda, true)
 		g.keyLift()
 		g.fold()
 		g.shiftLoad()
+		g.weights()
 
 		g = newQSGen(e, lambda, false)
 		g.keyEM()

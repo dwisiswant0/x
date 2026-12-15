@@ -35,9 +35,9 @@ var (
 		voleHash:      gf.VoleHashNEON,
 		lift:          genericSign.lift,
 		gateLabels:    genericSign.gateLabels,
-		qsSetup:       qsSetupGeneric,
+		qsSetup:       qsSetupNEON,
 		qsHorner:      qsHornerNEON,
-		qsKeySchedule: qsKeyScheduleGeneric,
+		qsKeySchedule: qsKeyScheduleNEON,
 		qsRound:       qsRoundNEON,
 	}
 

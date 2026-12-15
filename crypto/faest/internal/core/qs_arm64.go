@@ -3,6 +3,9 @@
 package core
 
 import (
+	"encoding/binary"
+
+	"go.dw1.io/x/crypto/faest/internal/aes"    //nolint:depguard // depguard has no allowlist without a config
 	"go.dw1.io/x/crypto/faest/internal/gf"     //nolint:depguard // depguard has no allowlist without a config
 	"go.dw1.io/x/crypto/faest/internal/params" //nolint:depguard // depguard has no allowlist without a config
 )
@@ -18,6 +21,11 @@ import (
 // the elements of one byte's polynomials. The generator checks that every stage
 // fits (qsWorkMax in _asm/arm64/qs.go).
 const qsScratchNEON = 14 * 1024
+
+// qsIdxOff is where the key schedule leaves, in the scratch, the indices of the
+// bytes that its S-boxes take. They are public, and an array on the stack would
+// escape to the heap, because the stages are called through func values.
+const qsIdxOff = qsScratchNEON - 64
 
 // qsAccBytes is the size of the 8 accumulators at the start of the scratch,
 // which a round clears.
@@ -37,9 +45,11 @@ type qsStages struct {
 	inv       func(s *qsState, work *byte, kc *qsConstTable, kj *qsConjTable, k0, nst int)
 	keys      func(s *qsState, work *byte, kj *qsConjTable, k0, nst, keyIdx int)
 	keysEM    func(s *qsState, work *byte, kj *qsConjTable, k0, nst, keyIdx int)
+	keySched  func(s *qsState, work *byte, kj *qsConjTable, idx *byte, n int)
 	shiftLoad func(s *qsState, rows, w *byte, first, nst, prove int)
 	fold      func(work *byte, acc *[8][32]byte)
 	horner    func(rows *byte, ell int, pts *[4][32]byte, d, delta, work *byte)
+	weights   func(chall2 *byte, weight *[32]byte, m int, r0sM, r1tM *[32]byte, work *byte)
 }
 
 // The constants of one field size, as params.QS holds them.
@@ -53,20 +63,36 @@ type (
 //
 //nolint:mnd // the field sizes are the definition of the supported set
 func qsStagesOf(lambda int, prove bool) qsStages {
-	switch {
-	case lambda == 128 && prove:
-		return qsStages{qsFwd128P, qsInv128P, qsKeys128, qsKeysEM128, qsShiftLoad128, qsFold128, qsHorner128P}
-	case lambda == 128:
-		return qsStages{qsFwd128V, qsInv128V, qsKeys128, qsKeysEM128, qsShiftLoad128, qsFold128, qsHorner128V}
-	case lambda == 192 && prove:
-		return qsStages{qsFwd192P, qsInv192P, qsKeys192, qsKeysEM192, qsShiftLoad192, qsFold192, qsHorner192P}
-	case lambda == 192:
-		return qsStages{qsFwd192V, qsInv192V, qsKeys192, qsKeysEM192, qsShiftLoad192, qsFold192, qsHorner192V}
-	case prove:
-		return qsStages{qsFwd256P, qsInv256P, qsKeys256, qsKeysEM256, qsShiftLoad256, qsFold256, qsHorner256P}
+	var stages qsStages
+
+	switch lambda {
+	case 128:
+		stages.keys, stages.keysEM, stages.shiftLoad = qsKeys128, qsKeysEM128, qsShiftLoad128
+		stages.fold, stages.weights = qsFold128, qsWeights128
+		stages.fwd, stages.inv, stages.keySched, stages.horner = qsFwd128V, qsInv128V, qsKS128V, qsHorner128V
+
+		if prove {
+			stages.fwd, stages.inv, stages.keySched, stages.horner = qsFwd128P, qsInv128P, qsKS128P, qsHorner128P
+		}
+	case 192:
+		stages.keys, stages.keysEM, stages.shiftLoad = qsKeys192, qsKeysEM192, qsShiftLoad192
+		stages.fold, stages.weights = qsFold192, qsWeights192
+		stages.fwd, stages.inv, stages.keySched, stages.horner = qsFwd192V, qsInv192V, qsKS192V, qsHorner192V
+
+		if prove {
+			stages.fwd, stages.inv, stages.keySched, stages.horner = qsFwd192P, qsInv192P, qsKS192P, qsHorner192P
+		}
 	default:
-		return qsStages{qsFwd256V, qsInv256V, qsKeys256, qsKeysEM256, qsShiftLoad256, qsFold256, qsHorner256V}
+		stages.keys, stages.keysEM, stages.shiftLoad = qsKeys256, qsKeysEM256, qsShiftLoad256
+		stages.fold, stages.weights = qsFold256, qsWeights256
+		stages.fwd, stages.inv, stages.keySched, stages.horner = qsFwd256V, qsInv256V, qsKS256V, qsHorner256V
+
+		if prove {
+			stages.fwd, stages.inv, stages.keySched, stages.horner = qsFwd256P, qsInv256P, qsKS256P, qsHorner256P
+		}
 	}
+
+	return stages
 }
 
 // flag returns the argument of an assembly kernel for a public condition.
@@ -85,6 +111,122 @@ func first(b []byte) *byte {
 	}
 
 	return &b[0]
+}
+
+// qsSetupNEON is qsSetupGeneric with the weights, the only part that grows with
+// the circuit, in assembly. The points and their roots are a few field
+// operations.
+//
+//nolint:varnamelen // a port of the cited C, whose names and numbers are kept
+func qsSetupNEON(p *params.Params, s *qsState, chall2 []byte, prove bool, scratch []byte) {
+	checkQSSetup(p, s, chall2)
+
+	if len(scratch) < qsScratchNEON {
+		panic("core: qsSetup scratch too short")
+	}
+
+	q := newQSMath(p, s, prove)
+	lb := p.LambdaBytes
+
+	s.acc = [8][32]byte{}
+	s.a = [7][32]byte{}
+
+	m := 1 + 2*p.SKE + p.Beta*(p.Rounds/2)*4*p.NSt //nolint:mnd // the weights of a round are those of its 4*nst bytes
+	if m > len(s.weight) {
+		panic("core: qsSetup has more constraints than weights")
+	}
+
+	qsStagesOf(p.Lambda, prove).weights(&chall2[0], &s.weight[0], m, &s.r0sM, &s.r1tM, &scratch[0])
+
+	z0 := gf.Load(p.Lambda, chall2[2*lb:])
+	z1 := gf.Elem{binary.LittleEndian.Uint64(chall2[3*lb:])}
+
+	storeElem(&s.pts[0], z0)
+	storeElem(&s.pts[1], z1)
+	storeElem(&s.pts[2], gf.Sqrt(p.Lambda, z0))
+	storeElem(&s.pts[3], gf.Sqrt(p.Lambda, z1))
+
+	if !prove {
+		pw := gf.Elem{1}
+		for i := range s.deltaPow {
+			storeElem(&s.deltaPow[i], pw)
+			pw = q.mul(pw, q.delta)
+		}
+	}
+}
+
+// qsKeyScheduleNEON is qsKeyScheduleGeneric with the S-box constraints, which
+// are products, in assembly. Loading the key schedule's bytes and finding the
+// S-boxes' inputs is the generic kernel's.
+//
+//nolint:cyclop,funlen,gosec,varnamelen // a port of the cited C, whose names and numbers are kept
+func qsKeyScheduleNEON(p *params.Params, s *qsState, rows, w []byte, prove bool, scratch []byte) {
+	checkQSKeySchedule(p, s, rows, w, prove)
+
+	if len(scratch) < qsScratchNEON {
+		panic("core: qsKeySchedule scratch too short")
+	}
+
+	q := newQSMath(p, s, prove)
+	lb, nk := p.LambdaBytes, p.NK
+
+	for i := range lb {
+		q.qbLoad(&s.keys[i], rows, w, i)
+	}
+
+	from := lb
+
+	for word := nk; word < 4*(p.Rounds+1); word++ {
+		if aes.KSSubWord(word%nk, nk) {
+			for i := range 4 {
+				q.qbLoad(&s.keys[4*word+i], rows, w, from+i)
+			}
+
+			from += 4
+		} else {
+			for i := range 4 {
+				qbXor(&s.keys[4*word+i], &s.keys[4*(word-nk)+i], &s.keys[4*(word-1)+i])
+			}
+		}
+	}
+
+	// tmp[n] is the input of the S-box of schedule byte n before the affine map
+	// is undone, and in[n] the index of the byte the S-box is applied to.
+	in := scratch[qsIdxOff : qsIdxOff+64]
+
+	rcon := byte(1)
+	n := 0
+
+	for word := nk; n < p.SKE; word++ {
+		col := word % nk
+		if !aes.KSSubWord(col, nk) {
+			continue
+		}
+
+		for r := range 4 {
+			qbXor(&s.tmp[n], &s.keys[4*word+r], &s.keys[4*(word-nk)+r])
+
+			if r == 0 && col == 0 {
+				q.qbXorConst(&s.tmp[n], &s.tmp[n], rcon)
+				rcon = xtime(rcon)
+			}
+
+			if col == 0 {
+				in[n] = byte(4*(word-1) + (r+1)%4)
+			} else {
+				in[n] = byte(4*(word-1) + r)
+			}
+
+			n++
+		}
+	}
+
+	k := params.QSConstants()
+	st := qsStagesOf(p.Lambda, prove)
+
+	clear(scratch[:qsAccBytes])
+	st.keySched(s, &scratch[0], &k.Conjugates[p.Lambda/64-2], &in[0], p.SKE)
+	st.fold(&scratch[0], &s.acc)
 }
 
 // qsHornerNEON is qsHornerGeneric: the assembly evaluates the rows at the 4
@@ -345,3 +487,39 @@ func qsHorner256P(rows *byte, ell int, pts *[4][32]byte, d, delta, work *byte)
 //go:noescape
 //faest:ct
 func qsHorner256V(rows *byte, ell int, pts *[4][32]byte, d, delta, work *byte)
+
+//go:noescape
+//faest:ct
+func qsKS128P(s *qsState, work *byte, kj *qsConjTable, idx *byte, n int)
+
+//go:noescape
+//faest:ct
+func qsKS128V(s *qsState, work *byte, kj *qsConjTable, idx *byte, n int)
+
+//go:noescape
+//faest:ct
+func qsWeights128(chall2 *byte, weight *[32]byte, m int, r0sM, r1tM *[32]byte, work *byte)
+
+//go:noescape
+//faest:ct
+func qsKS192P(s *qsState, work *byte, kj *qsConjTable, idx *byte, n int)
+
+//go:noescape
+//faest:ct
+func qsKS192V(s *qsState, work *byte, kj *qsConjTable, idx *byte, n int)
+
+//go:noescape
+//faest:ct
+func qsWeights192(chall2 *byte, weight *[32]byte, m int, r0sM, r1tM *[32]byte, work *byte)
+
+//go:noescape
+//faest:ct
+func qsKS256P(s *qsState, work *byte, kj *qsConjTable, idx *byte, n int)
+
+//go:noescape
+//faest:ct
+func qsKS256V(s *qsState, work *byte, kj *qsConjTable, idx *byte, n int)
+
+//go:noescape
+//faest:ct
+func qsWeights256(chall2 *byte, weight *[32]byte, m int, r0sM, r1tM *[32]byte, work *byte)
