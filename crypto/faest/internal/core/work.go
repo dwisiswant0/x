@@ -97,7 +97,6 @@ type runState struct {
 	// gate hashes and grinding.
 	sponge [params.MaxTau][25]uint64
 	states [numStates][25]uint64
-	blk    [168]byte
 
 	// Per-pass state of the VOLE tree walk.
 	comFill [params.MaxTau]int

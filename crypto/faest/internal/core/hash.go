@@ -64,9 +64,9 @@ func hashTo(h *sha3.SHAKE, domain byte, out []byte, parts ...[]byte) {
 // the first vector, added to the label. A hash is the low N_MASK bits of the
 // first output word. Each hash is one block, so it is one permutation.
 //
-//nolint:cyclop,funlen,mnd,varnamelen // a port of the cited C, whose names and numbers are kept
+//nolint:mnd,varnamelen // a port of the cited C, whose names and numbers are kept
 func (w *work) gateHashes(sign bool) {
-	p, lb := w.p, w.p.LambdaBytes
+	p := w.p
 	rate := p.Rate()
 	total := p.NMult
 
@@ -85,28 +85,7 @@ func (w *work) gateHashes(sign bool) {
 				e = m / 2
 			}
 
-			blk := w.blk[:rate]
-			clear(blk)
-			copy(blk, w.iv[:])
-			binary.LittleEndian.PutUint32(blk[16:], uint32(e))
-			copy(blk[20:], w.labels[e*32:e*32+lb])
-
-			if sign && m&1 == 1 {
-				for i := range lb {
-					blk[20+i] ^= w.u[i]
-				}
-			}
-
-			blk[20+lb] = domH5
-			blk[21+lb] = padSHAKE
-			blk[rate-1] ^= padEnd
-
-			state := &w.states[l]
-			*state = [25]uint64{}
-
-			for i := range rate / 8 {
-				state[i] = binary.LittleEndian.Uint64(blk[8*i:])
-			}
+			w.gateState(&w.states[l], e, rate, sign && m&1 == 1)
 		}
 
 		w.k.permute(w.states[:n], w.scratch)
@@ -126,8 +105,44 @@ func (w *work) gateHashes(sign bool) {
 		}
 	}
 
-	clear(w.blk[:])
 	clear(w.states[:])
+}
+
+// gateState sets state to the padded block of the hash of gate: the IV, the
+// gate's index as 4 bytes, its label, the domain byte, the padding and the end
+// bit of the rate. If withU is set, the first lambda bits of u are added to the
+// label. The IV takes bytes 0 to 15, the index bytes 16 to 19, and the label
+// starts at byte 20. So the third lane holds the index and the low half of the
+// first label word, each lane after it the high half of one label word and the
+// low half of the next, and the lane after the label the high half of the last
+// word, the domain byte and the padding. withU is public. The label and u only go
+// through loads, XORs and shifts by constants, and the lanes are written
+// straight into the state.
+//
+//nolint:mnd // the lanes of the block are the layout of the hash
+func (w *work) gateState(state *[25]uint64, gate, rate int, withU bool) {
+	size := w.p.LambdaBytes
+	label := w.labels[gate*32:]
+
+	*state = [25]uint64{}
+	state[0] = binary.LittleEndian.Uint64(w.iv[:])
+	state[1] = binary.LittleEndian.Uint64(w.iv[8:])
+
+	carry := uint64(gate) //nolint:gosec // a gate index, below MaxNMult
+
+	for idx := range size / 8 {
+		word := binary.LittleEndian.Uint64(label[8*idx:])
+
+		if withU {
+			word ^= binary.LittleEndian.Uint64(w.u[8*idx:])
+		}
+
+		state[2+idx] = carry | word<<32
+		carry = word >> 32
+	}
+
+	state[2+size/8] = carry | uint64(domH5)<<32 | uint64(padSHAKE)<<40
+	state[rate/8-1] ^= uint64(padEnd) << 56
 }
 
 // grind returns the first counter for which the hash of prefix and the counter
