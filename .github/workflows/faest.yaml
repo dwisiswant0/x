@@ -104,7 +104,9 @@ jobs:
           FAEST_WANT_DEFAULT: aesni
 
   # vet checks each architecture on its own, so that asmdecl sees the assembly
-  # of the amd64 and arm64 tiers, and then the purego build.
+  # of the amd64 and arm64 tiers, and then the purego build. 386 and arm have a
+  # 32-bit int, which the others don't, and GOARM=6 selects the build that
+  # bmul_shift.go covers. The other architectures ignore GOARM.
   vet:
     runs-on: ubuntu-latest
     defaults:
@@ -117,8 +119,8 @@ jobs:
           go-version-file: crypto/faest/go.mod
           cache: false
       - run: |
-          for arch in amd64 arm64 s390x; do
-            GOARCH=$arch go vet ./...
+          for arch in amd64 arm64 s390x 386 arm; do
+            GOARCH=$arch GOARM=6 go vet ./...
           done
       - run: go vet -tags purego ./...
 
