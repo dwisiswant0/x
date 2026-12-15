@@ -20,6 +20,7 @@ package main
 //go:generate go run . -unit keccak-avx512 -out ../../internal/keccak/keccak_avx512_amd64.s
 //go:generate go run . -unit linalg -out ../../internal/linalg/linalg_amd64.s
 //go:generate go run . -unit gf -out ../../internal/gf/gf_amd64.s
+//go:generate go run . -unit gf-avx512 -out ../../internal/gf/gf_avx512_amd64.s
 //go:generate go run . -unit core -out ../../internal/core/qs_amd64.s
 
 import (
@@ -66,6 +67,8 @@ var units = map[string]unit{
 	"linalg": {pkg: "linalg", path: "internal/linalg/linalg_amd64.s", isas: cpu.AESNI().ISAs(), gen: genLinalg},
 	"gf":     {pkg: "gf", path: "internal/gf/gf_amd64.s", isas: cpu.AESNI().ISAs(), gen: genGF},
 	"core":   {pkg: "core", path: "internal/core/qs_amd64.s", isas: cpu.AESNI().ISAs(), gen: genQS},
+
+	"gf-avx512": {pkg: "gf", path: "internal/gf/gf_avx512_amd64.s", isas: cpu.AVX512().ISAs(), gen: genGFAVX512},
 }
 
 func main() {

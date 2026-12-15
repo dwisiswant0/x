@@ -414,10 +414,10 @@ var kernelSlots = []kslot{
 	{
 		name: "leafHash",
 		shapes: func() []kshape {
-			out := make([]kshape, 0, 4*len(lambdas))
+			out := make([]kshape, 0, 6*len(lambdas))
 
 			for _, lambda := range lambdas {
-				for _, count := range []int{1, 3, 16, 17} {
+				for _, count := range []int{1, 2, 3, 7, 16, 17} {
 					out = append(out, kshape{name: fmt.Sprintf("l%d/n%d", lambda, count), lambda: lambda, count: count})
 				}
 			}
@@ -438,10 +438,10 @@ var kernelSlots = []kslot{
 	{
 		name: "voleHash",
 		shapes: func() []kshape {
-			out := make([]kshape, 0, 8*len(lambdas))
+			out := make([]kshape, 0, 12*len(lambdas))
 
 			for _, lambda := range lambdas {
-				for _, ell := range []int{1, 7, 64, 100} {
+				for _, ell := range []int{1, 7, 8, 15, 64, 100} {
 					for _, rows := range []bool{false, true} {
 						src := map[bool]string{false: "bits", true: "rows"}[rows]
 						out = append(out, kshape{
