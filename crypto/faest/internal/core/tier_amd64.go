@@ -7,6 +7,7 @@ import (
 	"go.dw1.io/x/crypto/faest/internal/cpu"    //nolint:depguard // depguard has no allowlist without a config
 	"go.dw1.io/x/crypto/faest/internal/gf"     //nolint:depguard // depguard has no allowlist without a config
 	"go.dw1.io/x/crypto/faest/internal/keccak" //nolint:depguard // depguard has no allowlist without a config
+	"go.dw1.io/x/crypto/faest/internal/linalg" //nolint:depguard // depguard has no allowlist without a config
 	"go.dw1.io/x/crypto/faest/internal/params" //nolint:depguard // depguard has no allowlist without a config
 )
 
@@ -25,8 +26,8 @@ var aesniKernels = &kernels{
 	permute:       keccak.PermuteAESNI,
 	leafHash:      gf.LeafHashPCLMUL,
 	voleHash:      gf.VoleHashPCLMUL,
-	lift:          genericSign.lift,
-	gateLabels:    genericSign.gateLabels,
+	lift:          linalg.LiftAESNI,
+	gateLabels:    linalg.GateLabelsAESNI,
 	qsSetup:       qsSetupAESNI,
 	qsHorner:      qsHornerAESNI,
 	qsKeySchedule: qsKeyScheduleAESNI,

@@ -180,6 +180,7 @@ func TestGenerate(t *testing.T) {
 		"gf":     "../../internal/gf/gf_amd64.s",
 		"core":   "../../internal/core/qs_amd64.s",
 		"keccak": "../../internal/keccak/keccak_amd64.s",
+		"linalg": "../../internal/linalg/linalg_amd64.s",
 	} {
 		t.Run(unit, func(t *testing.T) {
 			t.Parallel()

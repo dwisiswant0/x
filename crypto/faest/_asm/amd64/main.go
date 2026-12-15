@@ -15,6 +15,7 @@ package main
 
 //go:generate go run . -unit aes -out ../../internal/aes/prg_amd64.s
 //go:generate go run . -unit keccak -out ../../internal/keccak/keccak_amd64.s
+//go:generate go run . -unit linalg -out ../../internal/linalg/linalg_amd64.s
 //go:generate go run . -unit gf -out ../../internal/gf/gf_amd64.s
 //go:generate go run . -unit core -out ../../internal/core/qs_amd64.s
 
@@ -43,6 +44,7 @@ var units = map[string]struct {
 }{
 	"aes":    {pkg: "aes", gen: genAES},
 	"keccak": {pkg: "keccak", gen: genKeccak},
+	"linalg": {pkg: "linalg", gen: genLinalg},
 	"gf":     {pkg: "gf", gen: genGF},
 	"core":   {pkg: "core", gen: genQS},
 }
