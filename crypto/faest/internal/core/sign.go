@@ -28,8 +28,8 @@ func sign(t *Tier, p *params.Params, sig []byte, h *sha3.SHAKE, sk, pk, rho []by
 		panic("core: invalid key or signature size")
 	}
 
-	w := newWork(p, t.sign)
-	defer w.wipe()
+	w := getWork(p, t.sign)
+	defer w.putSecret()
 
 	w.trace = trace
 
@@ -192,7 +192,9 @@ func verify(t *Tier, p *params.Params, sig []byte, h *sha3.SHAKE, pk []byte, tra
 		return false
 	}
 
-	w := newWork(p, t.verify)
+	w := getWork(p, t.verify)
+	defer w.putPublic()
+
 	w.trace = trace
 
 	chall1, chall2, qTilde := w.chall1[:8*lb+8], w.chall2[:3*lb+8], w.tilde[:4*lb]

@@ -49,11 +49,19 @@ type tracer func(name string, b []byte)
 
 // work holds every buffer of one signing or verifying run, which the kernels
 // read and write. Two allocations make it: the value itself and one slab of
-// bytes for the buffers whose size depends on the parameter set.
+// bytes for the buffers whose size depends on the parameter set. Runs take it
+// from a pool and give it back (see getWork), so its content on taking is
+// undefined: a run clears what it accumulates into and writes the rest before
+// it reads it.
 //
-// The signer wipes it before it returns. The verifier doesn't, because all of
-// its data is public.
+// The signer wipes it before it gives it back. The verifier doesn't, because
+// all of its data is public.
 type work struct {
+	// runState is everything a run keeps in the value itself. wipe clears all
+	// of it in one assignment, so a field added there is wiped without a change
+	// to wipe. A field that must survive a wipe goes below.
+	runState
+
 	p *params.Params
 	k *kernels
 
@@ -80,6 +88,11 @@ type work struct {
 	// witness.
 	prgOut, rows, labels, scratch, witness []byte
 
+	trace tracer
+}
+
+// runState holds the fixed-size buffers and the counters of a run.
+type runState struct {
 	// hash state of the commitments of the vectors, and the Keccak states of
 	// gate hashes and grinding.
 	sponge [params.MaxTau][25]uint64
@@ -122,11 +135,10 @@ type work struct {
 	root [32]byte
 
 	qs qsState
-
-	trace tracer
 }
 
-// newWork allocates the buffers of a run of the set p with the kernels k.
+// newWork allocates the buffers of a run of the set p with the kernels k. A run
+// calls getWork, which falls back on it.
 //
 //nolint:varnamelen // a port of the cited C, whose names and numbers are kept
 func newWork(p *params.Params, k *kernels) *work {
@@ -179,14 +191,17 @@ func round64(n int) int {
 	return (n + 63) &^ 63 //nolint:mnd // a cache line
 }
 
-// wipe clears everything the run held, secret or not. It can't reach copies
-// of secrets that the compiler left on the stack.
+// wipe clears everything the run held, secret or not: the slab and the
+// runState. It keeps what the next run needs: the set, the kernels, the sizes,
+// the slab and its views. It can't reach copies of secrets that the compiler
+// left on the stack.
 func (w *work) wipe() {
 	clear(w.buf)
 
 	// A named zero value would be moved to the heap.
-	*w = work{} //nolint:exhaustruct,exhaustruct_v5 // the zero value is the point
+	w.runState = runState{} //nolint:exhaustruct,exhaustruct_v5 // the zero value is the point
 
+	// Keep the compiler from dropping the clearing as a dead store.
 	runtime.KeepAlive(w)
 }
 

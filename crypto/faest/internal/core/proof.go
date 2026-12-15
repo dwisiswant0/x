@@ -17,6 +17,8 @@ func (w *work) qsRun(prove bool, wit, owfIn, owfOut, chall2, delta, d []byte) {
 	rows := w.rows
 
 	if !prove {
+		// The bytes above lambda/8 must be zero: a tier may load all 32.
+		s.delta = [32]byte{}
 		copy(s.delta[:], delta[:p.LambdaBytes])
 	}
 

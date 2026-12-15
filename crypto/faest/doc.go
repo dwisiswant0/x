@@ -36,6 +36,16 @@
 //
 // FAEST signs the message itself, not a digest of it, so pass the message to
 // Sign, and no hash in its opts.
+//
+// # Memory
+//
+// Signing and verifying use a work buffer of 0.5 to 1.2 MB, and the package
+// keeps freed buffers in pools for the next call. The garbage collector frees a
+// pooled buffer that stays unused through two collections. Sign wipes its
+// buffer before it pools it, even when it panics. Verify doesn't wipe its
+// buffer, because it holds only the public key, the message, the signature and
+// values derived from them. The wipe can't reach copies of
+// secret values that the compiler leaves in stack frames or registers.
 package faest
 
 // The constant-time annotation: a function whose doc comment ends with the line

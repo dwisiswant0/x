@@ -47,11 +47,15 @@ func TestSignIsolation(t *testing.T) {
 	}
 }
 
-// TestSignAllocs counts the allocations of Sign and Verify: the work value
-// and its slab, and nothing else.
+// TestSignAllocs counts the allocations of Sign and Verify after warm-up: none.
+// The work value and its slab come from a pool, and a run makes nothing else.
 //
 //nolint:paralleltest,varnamelen // it turns the collector off, which would affect the tests that run beside it
 func TestSignAllocs(t *testing.T) {
+	if faesttest.Race {
+		t.Skip("the race detector allocates, and its pools drop values")
+	}
+
 	vectors := faesttest.Load(t, moduleRoot)
 	vec := &vectors.SignatureVectors[1] // FAEST-128f
 	p := setByName(t, vec.Name)
@@ -61,11 +65,13 @@ func TestSignAllocs(t *testing.T) {
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 
 	// AllocsPerRun calls the function once to warm up, then runs times more.
-	const runs = 3
+	// The test's own warm-up runs first, long enough for every pattern of the
+	// poisoner, which has a pool of its own, to have been used.
+	const runs, warm = 3, 4
 
 	run := func(f func(h *sha3.SHAKE)) float64 {
 		// The hashes are made up front so that their allocations aren't counted.
-		hashes := make([]*sha3.SHAKE, runs+1)
+		hashes := make([]*sha3.SHAKE, warm+runs+1)
 		for i := range hashes {
 			hashes[i] = NewHash(p)
 
@@ -75,6 +81,12 @@ func TestSignAllocs(t *testing.T) {
 
 		next := 0
 
+		for range warm {
+			f(hashes[next])
+
+			next++
+		}
+
 		return testing.AllocsPerRun(runs, func() {
 			f(hashes[next])
 
@@ -82,11 +94,11 @@ func TestSignAllocs(t *testing.T) {
 		})
 	}
 
-	if got := run(func(h *sha3.SHAKE) { Sign(generic, p, sig, h, vec.SK, vec.PK, vec.Rho) }); got != 2 {
-		t.Errorf("Sign makes %v allocations, want 2", got)
+	if got := run(func(h *sha3.SHAKE) { Sign(generic, p, sig, h, vec.SK, vec.PK, vec.Rho) }); got != 0 {
+		t.Errorf("Sign makes %v allocations, want 0", got)
 	}
 
-	if got := run(func(h *sha3.SHAKE) { Verify(generic, p, sig, h, vec.PK) }); got != 2 {
-		t.Errorf("Verify makes %v allocations, want 2", got)
+	if got := run(func(h *sha3.SHAKE) { Verify(generic, p, sig, h, vec.PK) }); got != 0 {
+		t.Errorf("Verify makes %v allocations, want 0", got)
 	}
 }
