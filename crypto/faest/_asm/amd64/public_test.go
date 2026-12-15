@@ -154,6 +154,10 @@ func TestScratchSizes(t *testing.T) {
 		t.Errorf("gf.ScratchPCLMUL = %d, the generator lays out %d", got, want)
 	}
 
+	if got, want := goConst(t, "../../internal/keccak/keccak_amd64.go", "ScratchAVX2"), scratchKC; got != want {
+		t.Errorf("keccak.ScratchAVX2 = %d, the generator lays out %d", got, want)
+	}
+
 	if got, want := goConst(t, "../../internal/core/qs_amd64.go", "scratchQS"), scratchQS; got != want {
 		t.Errorf("core.scratchQS = %d, the generator lays out %d", got, want)
 	}
@@ -172,9 +176,10 @@ func TestGenerate(t *testing.T) {
 	}
 
 	for unit, committed := range map[string]string{
-		"aes":  "../../internal/aes/prg_amd64.s",
-		"gf":   "../../internal/gf/gf_amd64.s",
-		"core": "../../internal/core/qs_amd64.s",
+		"aes":    "../../internal/aes/prg_amd64.s",
+		"gf":     "../../internal/gf/gf_amd64.s",
+		"core":   "../../internal/core/qs_amd64.s",
+		"keccak": "../../internal/keccak/keccak_amd64.s",
 	} {
 		t.Run(unit, func(t *testing.T) {
 			t.Parallel()
