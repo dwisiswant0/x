@@ -12,8 +12,9 @@ import (
 // own, but the ctcheck scanner wants "// public: <reason>" on the branch line,
 // so the generator emits the reason as a comment before the jump and
 // postProcess moves it there. Everything the post-pass finds wrong fails
-// generation, so a kernel never reaches a .s file with a branch that nobody
-// justified or an instruction that the tier's CPU predicate doesn't cover.
+// generation, so a kernel never reaches a .s file with a branch or an opmask
+// that nobody justified or an instruction that the tier's CPU predicate
+// doesn't cover.
 
 const (
 	publicPrefix   = "// public:"
@@ -29,20 +30,33 @@ var (
 	// operands.
 	divRE = regexp.MustCompile(`^I?DIV[BWLQ]?$`)
 
-	errISA       = errors.New("instruction set is not in the allowlist")
-	errBareJump  = errors.New("conditional jump has no // public: reason")
-	errStrayWhy  = errors.New("a // public: reason is not followed by a conditional jump")
-	errEmptyWhy  = errors.New("a // public: reason needs text")
-	errDivision  = errors.New("division is not constant-time")
-	errTwoReason = errors.New("two // public: reasons in a row")
+	// maskMoveRE matches KMOV, which moves a value between an opmask and a
+	// general register, memory or another opmask.
+	maskMoveRE = regexp.MustCompile(`^KMOV[BWDQ]$`)
+
+	// maskRegRE matches an opmask register operand.
+	maskRegRE = regexp.MustCompile(`^K[0-7]$`)
+
+	errISA        = errors.New("instruction set is not in the allowlist")
+	errBareJump   = errors.New("conditional jump has no // public: reason")
+	errBareMask   = errors.New("KMOV into an opmask from a register or memory has no // public: reason")
+	errVectorMask = errors.New("only a K instruction may write an opmask, so a mask can't come from vector data")
+	errStrayWhy   = errors.New("a // public: reason is not followed by a conditional jump or a KMOV into an opmask")
+	errEmptyWhy   = errors.New("a // public: reason needs text")
+	errDivision   = errors.New("division is not constant-time")
+	errTwoReason  = errors.New("two // public: reasons in a row")
 )
 
 // postProcess rewrites the assembly that avo printed:
 //
-//   - a "// public: <reason>" line moves onto the conditional jump that
-//     follows it;
+//   - a "// public: <reason>" line moves onto the conditional jump or the
+//     KMOV that follows it;
 //   - a conditional jump without one is an error, and so is a reason that
-//     isn't followed by a conditional jump;
+//     isn't followed by a conditional jump or a KMOV;
+//   - a KMOV that writes an opmask from a general register or from memory
+//     needs a reason too, which says that the mask comes from a public count.
+//     No other instruction may write an opmask, which would come from vector
+//     data: see [writesVectorMask];
 //   - a "// Requires:" line that names an instruction set outside allowed is
 //     an error;
 //   - a division is an error.
@@ -105,15 +119,25 @@ func (r *reason) set(text string, lineNo int) error {
 	return nil
 }
 
-// apply returns the line with the waiting reason if it is a conditional jump,
-// and fails for a jump without a reason, a reason before another
-// instruction, and a division.
+// apply returns the line with the waiting reason if it is a conditional jump
+// or a KMOV into an opmask from outside the opmasks, and fails for either
+// without a reason, a reason before another instruction, an instruction that
+// writes an opmask from vector data, and a division.
 func (r *reason) apply(line, text string) (string, error) {
 	op := mnemonic(text)
 
 	switch {
 	case divRE.MatchString(op):
 		return "", fmt.Errorf("%s: %w", op, errDivision)
+	case writesVectorMask(text):
+		return "", fmt.Errorf("%s: %w", op, errVectorMask)
+	case maskMoveRE.MatchString(op) && movesIntoMask(text):
+		if r.text == "" {
+			return "", fmt.Errorf("%q: %w", text, errBareMask)
+		}
+
+		line += " " + r.text
+		r.text = ""
 	case condJumpRE.MatchString(op) && op != "JMP":
 		if r.text == "" {
 			return "", fmt.Errorf("%q: %w", text, errBareJump)
@@ -140,18 +164,70 @@ func checkRequires(text string, allowed []string) error {
 	return nil
 }
 
-// mnemonic returns the instruction of a line of Go assembly, or "" for a
-// comment, a directive or an empty line. A leading label is skipped.
-func mnemonic(text string) string {
-	if text == "" || strings.HasPrefix(text, "//") || strings.HasPrefix(text, "#") {
-		return ""
+// movesIntoMask reports whether the KMOV in text writes an opmask from a
+// general register or from memory. A move between two opmasks, and a move out
+// of an opmask, carry no new data into one.
+func movesIntoMask(text string) bool {
+	args := operands(code(text))
+	src, dst := args[0], args[len(args)-1]
+
+	return maskRegRE.MatchString(dst) && !maskRegRE.MatchString(src)
+}
+
+// writesVectorMask reports whether the instruction in text writes an opmask
+// from vector data: its mnemonic, without a label or a ".SUFFIX" such as
+// ".BCST" or ".SAE", doesn't start with K, and its last operand, the
+// destination in Go assembly, is an opmask register. This covers the compares
+// (VPCMP*, VCMP*), the tests (VPTESTM*, VPTESTNM*), the class test
+// (VFPCLASS*), VPSHUFBITQMB and the sign-bit moves (VPMOV*2M), and leaves the
+// instructions that only read an opmask, such as a masked load or store, and
+// the compares whose destination is a vector register. A mask built from data
+// that may be secret would let a masked load or store leak it through its
+// timing, and ctcheck can't see a mask.
+func writesVectorMask(text string) bool {
+	fields := code(text)
+	if len(fields) == 0 {
+		return false
 	}
+
+	op, _, _ := strings.Cut(fields[0], ".")
+	args := operands(fields)
+
+	return !strings.HasPrefix(op, "K") && maskRegRE.MatchString(args[len(args)-1])
+}
+
+// code returns the fields of the instruction on a line of Go assembly, the
+// mnemonic first: the line without its leading labels and trailing comment.
+func code(text string) []string {
+	text, _, _ = strings.Cut(text, "//")
 
 	fields := strings.Fields(text)
 	for len(fields) > 0 && strings.HasSuffix(fields[0], ":") {
 		fields = fields[1:]
 	}
 
+	return fields
+}
+
+// operands returns the operands of the instruction whose fields code returned,
+// which must not be empty: one empty operand for an instruction without any.
+func operands(fields []string) []string {
+	args := strings.Split(strings.Join(fields[1:], " "), ",")
+	for i, arg := range args {
+		args[i] = strings.TrimSpace(arg)
+	}
+
+	return args
+}
+
+// mnemonic returns the instruction of a line of Go assembly, or "" for a
+// comment, a directive or an empty line. A leading label is skipped.
+func mnemonic(text string) string {
+	if strings.HasPrefix(text, "#") {
+		return ""
+	}
+
+	fields := code(text)
 	if len(fields) == 0 || fields[0] == "TEXT" || fields[0] == "DATA" || fields[0] == "GLOBL" {
 		return ""
 	}

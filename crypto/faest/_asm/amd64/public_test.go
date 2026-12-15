@@ -53,6 +53,54 @@ func TestPostProcess(t *testing.T) {
 		rejects("reason without text", "\t// public:\n\tJNZ loop\n", errEmptyWhy),
 		rejects("instruction set outside the allowlist", "// Requires: AES, AVX512F\n\tNOP\n", errISA),
 		rejects("division", "\tDIVQ CX\n", errDivision),
+		accepts("reason moves onto the mask from a register",
+			"\tMOVQ $-1, AX\n\tBZHIQ CX, AX, AX\n"+reason+"\tKMOVQ AX, K1\n",
+			"\tMOVQ $-1, AX\n\tBZHIQ CX, AX, AX\n\tKMOVQ AX, K1 // public: n is a length\n"),
+		accepts("reason moves onto the mask from memory",
+			reason+"\tKMOVW (AX), K2\n", "\tKMOVW (AX), K2 // public: n is a length\n"),
+		accepts("mask to mask needs no reason", "\tKMOVW K1, K2\n", "\tKMOVW K1, K2\n"),
+		accepts("mask to register needs no reason", "\tKMOVQ K1, AX\n", "\tKMOVQ K1, AX\n"),
+		accepts("mask from a register after a label",
+			"top:\n"+reason+"top2: KMOVD AX, K3\n", "top:\ntop2: KMOVD AX, K3 // public: n is a length\n"),
+		rejects("bare mask from a register", "\tKMOVQ AX, K1\n", errBareMask),
+		rejects("bare mask from memory", "\tKMOVB 8(SP), K1\n", errBareMask),
+		rejects("reason before a mask to a register", reason+"\tKMOVQ K1, AX\n", errStrayWhy),
+		rejects("compare into a mask", "\tVPCMPEQQ Z1, Z2, K1\n", errVectorMask),
+		rejects("unsigned compare into a mask", "\tVPCMPUB $1, Z1, Z2, K1\n", errVectorMask),
+		rejects("float compare into a mask", "\tVCMPPD $1, Z1, Z2, K1\n", errVectorMask),
+		rejects("test into a mask", "\tVPTESTMD Z1, Z2, K1\n", errVectorMask),
+		rejects("negated test into a mask", "\tVPTESTNMQ Z1, Z2, K1\n", errVectorMask),
+		rejects("sign bits into a mask", "\tVPMOVB2M Z1, K1\n", errVectorMask),
+		rejects("class test into a mask", "\tVFPCLASSPDX $1, X1, K1\n", errVectorMask),
+		rejects("256-bit class test into a mask", "\tVFPCLASSPDY $1, Y1, K1\n", errVectorMask),
+		rejects("512-bit class test into a mask", "\tVFPCLASSPDZ $1, Z1, K1\n", errVectorMask),
+		rejects("broadcast class test into a mask", "\tVFPCLASSPDZ.BCST $1, (AX), K1\n", errVectorMask),
+		rejects("broadcast compare into a mask", "\tVPCMPQ.BCST $1, (AX), Z1, K1\n", errVectorMask),
+		rejects("broadcast equality into a mask", "\tVPCMPEQQ.BCST (AX), Z1, K1\n", errVectorMask),
+		rejects("broadcast test into a mask", "\tVPTESTMD.BCST (AX), Z1, K1\n", errVectorMask),
+		rejects("float compare with SAE into a mask", "\tVCMPPD.SAE $1, Z1, Z2, K1\n", errVectorMask),
+		rejects("scalar compare with SAE into a mask", "\tVCMPSD.SAE $1, X1, X2, K1\n", errVectorMask),
+		rejects("bit shuffle into a mask", "\tVPSHUFBITQMB Z1, Z2, K1\n", errVectorMask),
+		rejects("compare into a mask under a write mask", "\tVPCMPEQQ Z1, Z2, K2, K1\n", errVectorMask),
+		rejects("compare into a mask after a label", "top: VPCMPEQQ Z1, Z2, K1\n", errVectorMask),
+		rejects("compare into a mask with a comment", "\tVPCMPEQQ Z1, Z2, K1 // not a reason\n", errVectorMask),
+		accepts("mask into a vector", "\tVPMOVM2B K1, Z1\n", "\tVPMOVM2B K1, Z1\n"),
+		accepts("integer move that isn't a compare", "\tVPMOVZXBD X1, Y1\n", "\tVPMOVZXBD X1, Y1\n"),
+		accepts("compare into a vector", "\tVPCMPEQB Y1, Y2, Y3\n", "\tVPCMPEQB Y1, Y2, Y3\n"),
+		accepts("greater-than into a vector", "\tVPCMPGTD X1, X2, X3\n", "\tVPCMPGTD X1, X2, X3\n"),
+		accepts("float compare into a vector", "\tVCMPPD $1, Y1, Y2, Y3\n", "\tVCMPPD $1, Y1, Y2, Y3\n"),
+		accepts("string compare into a register", "\tVPCMPISTRI $0, X1, X2\n", "\tVPCMPISTRI $0, X1, X2\n"),
+		accepts("mask to memory", "\tKMOVW K1, (AX)\n", "\tKMOVW K1, (AX)\n"),
+		accepts("mask to a register without a size", "\tKMOVW K1, AX\n", "\tKMOVW K1, AX\n"),
+		accepts("mask logic", "\tKANDW K1, K2, K3\n", "\tKANDW K1, K2, K3\n"),
+		accepts("mask shift", "\tKSHIFTLW $1, K1, K2\n", "\tKSHIFTLW $1, K1, K2\n"),
+		accepts("masked store", "\tVMOVDQU64 Z1, K1, (AX)\n", "\tVMOVDQU64 Z1, K1, (AX)\n"),
+		accepts("masked load", "\tVMOVDQU64 (AX), K1, Z1\n", "\tVMOVDQU64 (AX), K1, Z1\n"),
+		accepts("masked load with zeroing", "\tVMOVDQU64.Z (AX), K1, Z1\n", "\tVMOVDQU64.Z (AX), K1, Z1\n"),
+		accepts("gather", "\tVPGATHERDD (AX)(Z1*4), K1, Z2\n", "\tVPGATHERDD (AX)(Z1*4), K1, Z2\n"),
+		accepts("scatter", "\tVPSCATTERDD Z1, K1, (AX)(Z2*4)\n", "\tVPSCATTERDD Z1, K1, (AX)(Z2*4)\n"),
+		rejects("bare word mask from a register", "\tKMOVW AX, K1\n", errBareMask),
+		rejects("bare word mask from memory", "\tKMOVW (AX), K1\n", errBareMask),
 	}
 
 	for _, tc := range tests { //nolint:varnamelen // test code uses short names
@@ -75,25 +123,40 @@ func TestPostProcess(t *testing.T) {
 	}
 }
 
-// TestAllowedISAs checks that the allowlist is the tier's feature list: every
-// ISA that the predicate tests is allowed, and the list is the one that
-// internal/cpu reports.
-func TestAllowedISAs(t *testing.T) {
+// TestUnitsUseTheirTiersPredicate checks that each generated file takes the
+// instruction sets of the predicate of the tier that owns it. An AVX-512
+// instruction in an aesni file would fault on a CPU that has AVX2 but not
+// AVX-512.
+func TestUnitsUseTheirTiersPredicate(t *testing.T) {
 	t.Parallel()
 
-	got := allowedISAs()
-	if want := cpu.AESNI().ISAs(); !slices.Equal(got, want) {
-		t.Fatalf("allowedISAs() = %v, want cpu.AESNI().ISAs() = %v", got, want)
+	owner := map[string]cpu.Set{
+		"internal/aes/prg_amd64.s":       cpu.AESNI(),
+		"internal/gf/gf_amd64.s":         cpu.AESNI(),
+		"internal/linalg/linalg_amd64.s": cpu.AESNI(),
+		"internal/core/qs_amd64.s":       cpu.AESNI(),
+		"internal/keccak/keccak_amd64.s": cpu.AESNI(),
 	}
 
-	for _, isa := range []string{"AES", "PCLMULQDQ", "BMI2", "POPCNT", "AVX2"} {
-		if !slices.Contains(got, isa) {
-			t.Errorf("allowedISAs() = %v lacks %s, which the tier predicate tests", got, isa)
+	for name, file := range units {
+		set, ok := owner[file.path]
+		if !ok {
+			t.Errorf("unit %s: %s has no expected tier; add it to this test", name, file.path)
+
+			continue
+		}
+
+		if !slices.Equal(file.isas, set.ISAs()) {
+			t.Errorf("unit %s: the ISAs are %v, want %v", name, file.isas, set.ISAs())
 		}
 	}
 
-	if slices.Contains(got, "AVX512F") {
-		t.Errorf("allowedISAs() = %v allows AVX512F", got)
+	if len(units) != len(owner) {
+		t.Errorf("%d units, but the test expects %d generated files", len(units), len(owner))
+	}
+
+	if slices.Contains(cpu.AESNI().ISAs(), "AVX512F") {
+		t.Errorf("cpu.AESNI().ISAs() allows AVX512F")
 	}
 }
 
@@ -175,13 +238,9 @@ func TestGenerate(t *testing.T) {
 		t.Skip("short run: go run takes seconds")
 	}
 
-	for unit, committed := range map[string]string{
-		"aes":    "../../internal/aes/prg_amd64.s",
-		"gf":     "../../internal/gf/gf_amd64.s",
-		"core":   "../../internal/core/qs_amd64.s",
-		"keccak": "../../internal/keccak/keccak_amd64.s",
-		"linalg": "../../internal/linalg/linalg_amd64.s",
-	} {
+	for unit, file := range units {
+		committed := filepath.Join("..", "..", file.path)
+
 		t.Run(unit, func(t *testing.T) {
 			t.Parallel()
 
