@@ -68,12 +68,12 @@ func (s Set) ISAs() []string {
 }
 
 // AESNI returns the features of the aesni tier, which libfaest names
-// x86 && avx2 (faest.c:43-45).
+// x86 && avx2 (faest.c:41-43).
 //
 // The baseline lists what the kernels may use beyond the features: AVX and
 // SSE3 through SSE4.1, which every CPU that reports AVX2 has, and SSE, SSE2
 // and CMOV, which every amd64 CPU has. The predicate leaves them out, as
-// upstream's does (faest.c:23-24). SSE4.2 is left out of the list as well,
+// upstream's does (faest.c:24-25). SSE4.2 is left out of the list as well,
 // because the kernels need none of its string or CRC instructions.
 func AESNI() Set {
 	return Set{
@@ -83,7 +83,7 @@ func AESNI() Set {
 }
 
 // NEONAES returns the features of the neon_aes tier, which libfaest names
-// neon_aes && neon_pmull (faest.c:53-55).
+// neon_aes && neon_pmull (faest.c:50-52).
 //
 // The baseline is Advanced SIMD (ASIMD), which every CPU that Go supports on
 // arm64 has. The predicate doesn't test it, and the AES and PMULL instructions
@@ -95,7 +95,7 @@ func NEONAES() Set {
 	}
 }
 
-// x86 is the upstream predicate of the same name (faest.c:23-24).
+// x86 is the upstream predicate of the same name (faest.c:24-25).
 func x86() []feature {
 	return []feature{
 		{isa: "AES", has: &xcpu.X86.HasAES},

@@ -42,7 +42,7 @@ func aesniScratch(*params.Params) int {
 }
 
 // archTiers lists the amd64 tiers in the order libfaest picks them
-// (faest.c:8-55). The aesni tier is libfaest's x86 && avx2 (faest.c:43-45).
+// (faest.c:8-55). The aesni tier is libfaest's x86 && avx2 (faest.c:41-43).
 //
 //nolint:gochecknoglobals // read-only, as the tier tables are
 var archTiers = []*Tier{
