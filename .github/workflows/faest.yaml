@@ -111,11 +111,12 @@ jobs:
   # the runner has. The test binaries are built outside SDE and run inside it,
   # so the compiler isn't emulated. On a runner without AVX-512, such as an
   # EPYC 7763, SDE emulates 512-bit instructions at up to a few microseconds
-  # each, so this job runs the kernel-level suite of the avx512 tier and its
-  # known-answer test on the f sets, not the whole module. On a 4-vCPU EPYC
-  # 7763 the f sets took about 70 seconds and reached every kernel of the tier
-  # at every security level, while all twelve sets took about 10 minutes.
-  # test-race runs all twelve natively when its runner has AVX-512.
+  # each, so this job runs the kernel-level suite of the avx512 and
+  # aesni_avx512 tiers and their known-answer tests on the f sets, not the
+  # whole module. On a 4-vCPU EPYC 7763 the f sets of the avx512 tier take
+  # about 86 seconds and reach every kernel of the tier at every security
+  # level, while all twelve sets take several times as long. test-race runs
+  # all twelve natively when its runner has AVX-512.
   #
   # -spr models a Sapphire Rapids CPU, which has every feature of the avx512
   # predicate. -skx models a Skylake-SP CPU, which has AVX-512F, BW, DQ and VL
@@ -205,6 +206,7 @@ jobs:
           FAEST_IMPLEMENTATION=avx512 sde spr root 460 -test.run '^TestKAT$/^avx512$/f$'
           sde skx cpu 90
           GOMAXPROCS=1 FAEST_WANT_DEFAULT=aesni_avx512 sde skx core 90
+          FAEST_IMPLEMENTATION=aesni_avx512 sde skx root 210 -test.run '^TestKAT$/^aesni_avx512$/f$'
           GOMAXPROCS=1 FAEST_WANT_DEFAULT=aesni sde hsw core 90
 
   # vet checks each architecture on its own, so that asmdecl sees the assembly
