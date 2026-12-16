@@ -13,12 +13,17 @@ import (
 // so the generator emits the reason as a comment before the jump and
 // postProcess moves it there. Everything the post-pass finds wrong fails
 // generation, so a kernel never reaches a .s file with a branch or an opmask
-// that nobody justified or an instruction that the CPU predicate of the
-// narrowest tier that uses the file doesn't cover.
+// that nobody justified, an instruction that the CPU predicate of the
+// narrowest tier that uses the file doesn't cover, or a register that only
+// EVEX can name in a unit that has no AVX-512.
 
 const (
 	publicPrefix   = "// public:"
 	requiresPrefix = "// Requires:"
+
+	// avx512F is the instruction set whose absence from an allowlist makes the
+	// unit VEX-only: see [checkEVEX].
+	avx512F = "AVX512F"
 )
 
 var (
@@ -43,7 +48,12 @@ var (
 	// penalty or a false dependency on them.
 	wideRegRE = regexp.MustCompile(`\b[YZ](?:[12]?[0-9]|3[01])\b`)
 
+	// evexRegRE matches an operand that only an EVEX encoding can name: X16 to
+	// X31, Y16 to Y31, any zmm register and any opmask register.
+	evexRegRE = regexp.MustCompile(`\b(?:[XY](?:1[6-9]|2[0-9]|3[01])|Z(?:[12]?[0-9]|3[01])|K[0-7])\b`)
+
 	errISA        = errors.New("instruction set is not in the allowlist")
+	errEVEX       = errors.New("register needs an EVEX encoding, but the allowlist has no AVX512F")
 	errBareJump   = errors.New("conditional jump has no // public: reason")
 	errBareMask   = errors.New("KMOV into an opmask from a register or memory has no // public: reason")
 	errVectorMask = errors.New("only a K instruction may write an opmask, so a mask can't come from vector data")
@@ -67,6 +77,8 @@ var (
 //   - a "// Requires:" line that names an instruction set outside allowed is
 //     an error;
 //   - a division is an error;
+//   - in a unit whose allowlist lacks AVX512F, an operand that only EVEX can
+//     name is an error: see [checkEVEX];
 //   - a RET after code that uses a ymm or zmm register needs a VZEROUPPER just
 //     before it: see [upper].
 func postProcess(src string, allowed []string) (string, error) {
@@ -74,6 +86,7 @@ func postProcess(src string, allowed []string) (string, error) {
 	out := make([]string, 0, len(lines))
 	pending := reason{text: "", line: 0}
 	state := upper{wide: false, last: ""}
+	vex := !slices.Contains(allowed, avx512F)
 
 	for idx, line := range lines {
 		lineNo := idx + 1
@@ -92,6 +105,13 @@ func postProcess(src string, allowed []string) (string, error) {
 			}
 
 			continue
+		}
+
+		if vex {
+			err := checkEVEX(text)
+			if err != nil {
+				return "", fmt.Errorf("line %d: %w", lineNo, err)
+			}
 		}
 
 		err := state.next(text)
@@ -210,6 +230,28 @@ func checkRequires(text string, allowed []string) error {
 		if isa = strings.TrimSpace(isa); !slices.Contains(allowed, isa) {
 			return fmt.Errorf("%s (allowed: %v): %w", isa, allowed, errISA)
 		}
+	}
+
+	return nil
+}
+
+// checkEVEX fails if the instruction in text names a register that only an EVEX
+// encoding can address: X16 to X31, Y16 to Y31, a zmm register or an opmask.
+//
+// postProcess calls it only for a unit that has no AVX512F in its allowlist.
+// avo picks the form of an instruction from the operand types before it
+// allocates registers, so a VEX form such as the ymm VAESENC, which avo labels
+// VAES alone, passes [checkRequires]. The allocator then uses all 32 vector
+// registers, and when it hands such a form X16 or higher, the assembler
+// encodes the instruction in EVEX. A CPU without AVX-512 faults on it.
+func checkEVEX(text string) error {
+	if mnemonic(text) == "" {
+		return nil
+	}
+
+	fields := code(text)
+	if reg := evexRegRE.FindString(strings.Join(fields[1:], " ")); reg != "" {
+		return fmt.Errorf("%q names %s: %w", text, reg, errEVEX)
 	}
 
 	return nil

@@ -33,6 +33,32 @@ func rejects(name, src string, err error) postCase {
 	return postCase{name: name, src: src, want: "", err: err}
 }
 
+// runPostCases runs each case through postProcess with the allowlist isas.
+func runPostCases(t *testing.T, isas []string, tests []postCase) {
+	t.Helper()
+
+	for _, tc := range tests { //nolint:varnamelen // test code uses short names
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := postProcess(tc.src, isas)
+
+			switch {
+			case tc.err != nil:
+				if !errors.Is(err, tc.err) {
+					t.Fatalf("postProcess() error = %v, want %v", err, tc.err)
+				}
+			case err != nil:
+				t.Fatalf("postProcess() error = %v", err)
+			case got != tc.want:
+				t.Fatalf("postProcess() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestPostProcess runs the cases against an allowlist with AVX512F, which
+// lets a unit use any register. TestPostProcessVEXOnly covers one without.
 func TestPostProcess(t *testing.T) {
 	t.Parallel()
 
@@ -51,7 +77,7 @@ func TestPostProcess(t *testing.T) {
 		rejects("reason at the end", reason, errStrayWhy),
 		rejects("two reasons", reason+reason+"\tJNZ loop\n", errTwoReason),
 		rejects("reason without text", "\t// public:\n\tJNZ loop\n", errEmptyWhy),
-		rejects("instruction set outside the allowlist", "// Requires: AES, AVX512F\n\tNOP\n", errISA),
+		rejects("instruction set outside the allowlist", "// Requires: AES, VAES\n\tNOP\n", errISA),
 		rejects("division", "\tDIVQ CX\n", errDivision),
 		accepts("VZEROUPPER before the return of zmm code",
 			"TEXT ·f(SB), NOSPLIT, $0-8\n\tVPXORQ Z1, Z2, Z3\n\tVZEROUPPER\n\tRET\n",
@@ -120,24 +146,35 @@ func TestPostProcess(t *testing.T) {
 		rejects("bare word mask from memory", "\tKMOVW (AX), K1\n", errBareMask),
 	}
 
-	for _, tc := range tests { //nolint:varnamelen // test code uses short names
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+	runPostCases(t, []string{"AES", "AVX", "AVX512F", "SSE2"}, tests)
+}
 
-			got, err := postProcess(tc.src, []string{"AES", "AVX", "SSE2"})
+// TestPostProcessVEXOnly checks that a unit without AVX512F in its allowlist
+// rejects every register that only EVEX can name, and accepts the ones that
+// VEX can.
+func TestPostProcessVEXOnly(t *testing.T) {
+	t.Parallel()
 
-			switch {
-			case tc.err != nil:
-				if !errors.Is(err, tc.err) {
-					t.Fatalf("postProcess() error = %v, want %v", err, tc.err)
-				}
-			case err != nil:
-				t.Fatalf("postProcess() error = %v", err)
-			case got != tc.want:
-				t.Fatalf("postProcess() = %q, want %q", got, tc.want)
-			}
-		})
+	tests := []postCase{
+		accepts("xmm and ymm up to 15", "\tVAESENC Y15, Y0, Y14\n\tVPXOR X15, X0, X1\n",
+			"\tVAESENC Y15, Y0, Y14\n\tVPXOR X15, X0, X1\n"),
+		accepts("a memory operand", "\tVAESENC 16(AX)(CX*1), Y1, Y2\n", "\tVAESENC 16(AX)(CX*1), Y1, Y2\n"),
+		accepts("general registers and a label", "top:\tMOVQ R15, R8\n", "top:\tMOVQ R15, R8\n"),
+		accepts("a register named in a comment", "\tNOP // X16 and K1\n", "\tNOP // X16 and K1\n"),
+		accepts("a register named in a directive", "TEXT ·Z0(SB), NOSPLIT, $0-8\n", "TEXT ·Z0(SB), NOSPLIT, $0-8\n"),
+		rejects("xmm 16", "\tVPXOR X16, X0, X1\n", errEVEX),
+		rejects("xmm 31 as the destination", "\tVPXOR X0, X1, X31\n", errEVEX),
+		rejects("ymm 16", "\tVAESENC Y16, Y1, Y2\n", errEVEX),
+		rejects("ymm 29 in the middle", "\tVAESENC Y1, Y29, Y2\n", errEVEX),
+		rejects("zmm 0", "\tVPXORQ Z0, Z1, Z2\n", errEVEX),
+		rejects("zmm 31", "\tVMOVDQU64 Z31, (AX)\n", errEVEX),
+		rejects("opmask", "\tKMOVW K1, K2\n", errEVEX),
+		rejects("opmask 0 as a write mask", "\tVMOVDQU64 Y1, K0, (AX)\n", errEVEX),
+		rejects("ymm 16 as a gather index", "\tVPGATHERDD (AX)(Y16*4), X1, X2\n", errEVEX),
+		rejects("after a label", "top:\tVPXOR X20, X0, X1\n", errEVEX),
 	}
+
+	runPostCases(t, []string{"AES", "AVX", "AVX2", "SSE2", "VAES"}, tests)
 }
 
 // TestUnitsUseTheirTiersPredicate checks that each generated file takes the
