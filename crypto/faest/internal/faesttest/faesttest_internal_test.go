@@ -394,17 +394,23 @@ func TestGuarded(t *testing.T) {
 }
 
 // checkFault checks that a read of the byte after buf faults, at that address,
-// where the system has a guard page, and doesn't elsewhere.
+// where the system has a guard page. Elsewhere buf is a plain allocation, and the
+// byte after it may be readable or not: on Windows the runtime decommits the
+// pages it returns to the OS, so a read of one faults.
 func checkFault(t *testing.T, buf []byte) {
 	t.Helper()
 
+	if !HasGuardPage {
+		return
+	}
+
 	addr, faulted := Faulted(func() { overRead(buf) })
-	if faulted != HasGuardPage {
-		t.Fatalf("an over-read faulted = %v, want %v", faulted, HasGuardPage)
+	if !faulted {
+		t.Fatal("an over-read didn't fault")
 	}
 
 	want := uintptr(unsafe.Pointer(at(buf, len(buf)))) //nolint:gosec // the point of the test
-	if HasGuardPage && addr != want {
+	if addr != want {
 		t.Errorf("fault at %#x, want the byte after the slice, %#x", addr, want)
 	}
 }
