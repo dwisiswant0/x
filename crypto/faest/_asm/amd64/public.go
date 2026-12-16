@@ -37,10 +37,17 @@ var (
 	// maskRegRE matches an opmask register operand.
 	maskRegRE = regexp.MustCompile(`^K[0-7]$`)
 
+	// wideRegRE matches a ymm or zmm register anywhere in the operands. Code
+	// that uses one has to clear the upper halves with VZEROUPPER before it
+	// returns: until then, the SSE code that the caller runs pays a transition
+	// penalty or a false dependency on them.
+	wideRegRE = regexp.MustCompile(`\b[YZ](?:[12]?[0-9]|3[01])\b`)
+
 	errISA        = errors.New("instruction set is not in the allowlist")
 	errBareJump   = errors.New("conditional jump has no // public: reason")
 	errBareMask   = errors.New("KMOV into an opmask from a register or memory has no // public: reason")
 	errVectorMask = errors.New("only a K instruction may write an opmask, so a mask can't come from vector data")
+	errDirtyUpper = errors.New("RET after ymm or zmm code has no VZEROUPPER just before it")
 	errStrayWhy   = errors.New("a // public: reason is not followed by a conditional jump or a KMOV into an opmask")
 	errEmptyWhy   = errors.New("a // public: reason needs text")
 	errDivision   = errors.New("division is not constant-time")
@@ -59,11 +66,14 @@ var (
 //     data: see [writesVectorMask];
 //   - a "// Requires:" line that names an instruction set outside allowed is
 //     an error;
-//   - a division is an error.
+//   - a division is an error;
+//   - a RET after code that uses a ymm or zmm register needs a VZEROUPPER just
+//     before it: see [upper].
 func postProcess(src string, allowed []string) (string, error) {
 	lines := strings.Split(src, "\n")
 	out := make([]string, 0, len(lines))
 	pending := reason{text: "", line: 0}
+	state := upper{wide: false, last: ""}
 
 	for idx, line := range lines {
 		lineNo := idx + 1
@@ -84,6 +94,11 @@ func postProcess(src string, allowed []string) (string, error) {
 			continue
 		}
 
+		err := state.next(text)
+		if err != nil {
+			return "", fmt.Errorf("line %d: %w", lineNo, err)
+		}
+
 		line, err := pending.apply(line, text)
 		if err != nil {
 			return "", fmt.Errorf("line %d: %w", lineNo, err)
@@ -97,6 +112,42 @@ func postProcess(src string, allowed []string) (string, error) {
 	}
 
 	return strings.Join(out, "\n"), nil
+}
+
+// upper follows one function, from its TEXT line, to check that every RET
+// after code that uses a ymm or zmm register comes just after a VZEROUPPER.
+// A label clears the last instruction, because a jump to the label may skip
+// the VZEROUPPER above it.
+type upper struct {
+	wide bool   // the function has used a ymm or zmm register
+	last string // the mnemonic of the instruction before this line
+}
+
+// next checks the line, whose text is trimmed, and records its instruction.
+func (u *upper) next(text string) error {
+	if strings.HasPrefix(text, "TEXT ") {
+		*u = upper{wide: false, last: ""}
+
+		return nil
+	}
+
+	if fields := strings.Fields(text); len(fields) > 0 && strings.HasSuffix(fields[0], ":") {
+		u.last = ""
+	}
+
+	inst := mnemonic(text)
+	if inst == "" {
+		return nil
+	}
+
+	if inst == "RET" && u.wide && u.last != "VZEROUPPER" {
+		return errDirtyUpper
+	}
+
+	u.wide = u.wide || wideRegRE.MatchString(strings.Join(code(text)[1:], " "))
+	u.last = inst
+
+	return nil
 }
 
 // reason is the // public: comment that waits for its jump.
