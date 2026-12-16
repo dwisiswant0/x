@@ -132,6 +132,7 @@ func TestUnitsUseTheirTiersPredicate(t *testing.T) {
 
 	owner := map[string]cpu.Set{
 		"internal/aes/prg_amd64.s":              cpu.AESNI(),
+		"internal/aes/prg_avx512_amd64.s":       cpu.AVX512(),
 		"internal/gf/gf_amd64.s":                cpu.AESNI(),
 		"internal/linalg/linalg_amd64.s":        cpu.AESNI(),
 		"internal/core/qs_amd64.s":              cpu.AESNI(),
@@ -212,6 +213,10 @@ func TestScratchSizes(t *testing.T) {
 
 	if got, want := goConst(t, "../../internal/aes/prg_amd64.go", "ScratchAESNI"), scratchAES; got != want {
 		t.Errorf("aes.ScratchAESNI = %d, the generator lays out %d", got, want)
+	}
+
+	if got, want := goConst(t, "../../internal/aes/prg_avx512_amd64.go", "ScratchAVX512"), scratchAES512; got != want {
+		t.Errorf("aes.ScratchAVX512 = %d, the generator lays out %d", got, want)
 	}
 
 	if got, want := goConst(t, "../../internal/gf/gf_amd64.go", "ScratchPCLMUL"), max(scratchGF, scratchVH); got != want {

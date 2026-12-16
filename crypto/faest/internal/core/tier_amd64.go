@@ -47,17 +47,20 @@ func aesniScratch(*params.Params) int {
 //
 //nolint:gochecknoglobals // the tier tables are read-only values, as upstream's vtables are
 var avx512Kernels = func() *kernels {
-	k := *aesniKernels
-	k.scratchNeed = avx512Scratch
-	k.absorb, k.permute = keccak.AbsorbAVX512, keccak.PermuteAVX512
+	tbl := *aesniKernels
+	tbl.scratchNeed = avx512Scratch
+	tbl.absorb, tbl.permute = keccak.AbsorbAVX512, keccak.PermuteAVX512
+	tbl.prgMany = aes.PRGManyAVX512
+	tbl.expandLevel = aes.ExpandLevelAVX512
+	tbl.voleRows = aes.VoleRowsAVX512
 
-	return &k
+	return &tbl
 }()
 
 // avx512Scratch is the scratch that the kernels of the avx512 table need. The
 // table still holds aesni kernels, so it covers theirs.
 func avx512Scratch(p *params.Params) int {
-	return max(aesniScratch(p), keccak.ScratchAVX512)
+	return max(aesniScratch(p), keccak.ScratchAVX512, aes.ScratchAVX512)
 }
 
 // archTiers lists the amd64 tiers in the order libfaest picks them

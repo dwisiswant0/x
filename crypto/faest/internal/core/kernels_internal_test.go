@@ -262,10 +262,10 @@ var kernelSlots = []kslot{
 		name: "prgMany",
 		shapes: func() []kshape {
 			// Counts that are not a multiple of any lane count.
-			out := make([]kshape, 0, 7*len(lambdas))
+			out := make([]kshape, 0, 9*len(lambdas))
 
 			for _, lambda := range lambdas {
-				for _, count := range []int{1, 3, 5, 16, 17} {
+				for _, count := range []int{1, 3, 5, 15, 16, 17, 31} {
 					out = append(out, kshape{
 						name: fmt.Sprintf("l%d/n%d", lambda, count), lambda: lambda, count: count,
 						outLen: 4*lambda/8 + 3, pad: 8,
@@ -294,10 +294,10 @@ var kernelSlots = []kslot{
 	{
 		name: "expandLevel",
 		shapes: func() []kshape {
-			out := make([]kshape, 0, 5*len(lambdas))
+			out := make([]kshape, 0, 6*len(lambdas))
 
 			for _, lambda := range lambdas {
-				for _, count := range []int{1, 5, 16, 17, 33} {
+				for _, count := range []int{1, 5, 15, 16, 17, 33} {
 					out = append(out, kshape{
 						name: fmt.Sprintf("l%d/n%d", lambda, count), lambda: lambda, count: count, first: 0xfffffff0,
 					})
@@ -320,7 +320,7 @@ var kernelSlots = []kslot{
 	},
 	{
 		name:   "voleRows",
-		shapes: voleShapes([]int{1, 5, 9, 19}, []int{2}, []int{0}),
+		shapes: voleShapes([]int{1, 2, 4, 5, 6, 9, 16, 19}, []int{2}, []int{0}),
 		bench: []kshape{
 			{name: "l128/nb20", lambda: 128, nb: 20, count: 1},
 			{name: "l256/nb20", lambda: 256, nb: 20, count: 1},
