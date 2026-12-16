@@ -98,12 +98,13 @@ func tierNames() []string {
 // by the environment mustn't be picked, even though the hardware has it.
 //
 // It is for the amd64 and arm64 builds with assembly, where the avx512,
-// aesni_avx512 and aesni tiers, and the neon_sha3 and neon_aes tiers, are
-// registered. Switching off AVX512F leaves aesni, because both AVX-512 tiers
-// need it, and switching off AVX2 leaves the generic tier. Switching off
-// VPCLMULQDQ leaves aesni_avx512: x/sys clears its AVX-512 flag together with
-// the 256-bit one, and the avx512 tier needs the flag while aesni_avx512 needs
-// no extension. Switching off the SHA3 instructions leaves neon_aes, and
+// vaes_avx2, aesni_avx512 and aesni tiers, and the neon_sha3 and neon_aes
+// tiers, are registered. Switching off AVX512F leaves vaes_avx2, because both
+// AVX-512 tiers need it and vaes_avx2 doesn't, and switching off AVX2 leaves
+// the generic tier. Switching off VPCLMULQDQ leaves aesni_avx512: x/sys clears
+// its AVX-512 flag together with the 256-bit one, so the avx512 and vaes_avx2
+// tiers both lose it, while aesni_avx512 needs no extension. Switching off
+// both leaves aesni. Switching off the SHA3 instructions leaves neon_aes, and
 // switching off the AES instructions leaves the generic tier.
 func TestDefaultTierGODEBUG(t *testing.T) {
 	t.Parallel()
@@ -117,8 +118,9 @@ func TestDefaultTierGODEBUG(t *testing.T) {
 		t.Skip("a purego build has no accelerated tier")
 	case runtime.GOARCH == "amd64":
 		tests = append(tests,
-			godebugCase{"cpu.avx512f=off", "aesni"},
+			godebugCase{"cpu.avx512f=off", "vaes_avx2"},
 			godebugCase{"cpu.vpclmulqdq=off", "aesni_avx512"},
+			godebugCase{"cpu.avx512f=off,cpu.vpclmulqdq=off", "aesni"},
 			godebugCase{"cpu.avx2=off", "generic"})
 	case runtime.GOARCH == "arm64":
 		tests = append(tests, godebugCase{"cpu.sha3=off", "neon_aes"}, godebugCase{"cpu.aes=off", "generic"})

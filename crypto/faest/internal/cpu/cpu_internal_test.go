@@ -22,6 +22,7 @@ const childEnv = "FAEST_CPU_TEST_CHILD"
 // Tier names, as libfaest spells them.
 const (
 	tierAVX512      = "avx512"
+	tierVAESAVX2    = "vaes_avx2"
 	tierAESNIAVX512 = "aesni_avx512"
 	tierAESNI       = "aesni"
 	tierNEONAES     = "neon_aes"
@@ -63,7 +64,9 @@ func childReport(set Set, isa string) string {
 func archSets() (map[string]Set, bool) {
 	switch runtime.GOARCH {
 	case "amd64":
-		return map[string]Set{tierAVX512: AVX512(), tierAESNIAVX512: AESNIAVX512(), tierAESNI: AESNI()}, true
+		return map[string]Set{
+			tierAVX512: AVX512(), tierVAESAVX2: VAESAVX2(), tierAESNIAVX512: AESNIAVX512(), tierAESNI: AESNI(),
+		}, true
 	case "arm64":
 		return map[string]Set{tierNEONAES: NEONAES(), tierNEONSHA3: NEONSHA3()}, true
 	}
@@ -82,6 +85,11 @@ func TestUsableMatchesXSys(t *testing.T) {
 		{
 			tierAESNI, AESNI(),
 			xcpu.X86.HasAES && xcpu.X86.HasPCLMULQDQ && xcpu.X86.HasBMI2 && xcpu.X86.HasPOPCNT && xcpu.X86.HasAVX2,
+		},
+		{
+			tierVAESAVX2, VAESAVX2(),
+			xcpu.X86.HasAES && xcpu.X86.HasPCLMULQDQ && xcpu.X86.HasBMI2 && xcpu.X86.HasPOPCNT && xcpu.X86.HasAVX2 &&
+				hasVAES && xcpu.X86.HasVPCLMULQDQ,
 		},
 		{
 			tierAESNIAVX512, AESNIAVX512(),
@@ -112,6 +120,7 @@ func TestUsableMatchesXSys(t *testing.T) {
 	t.Logf("x86: AES=%t PCLMULQDQ=%t BMI2=%t POPCNT=%t AVX=%t AVX2=%t",
 		xcpu.X86.HasAES, xcpu.X86.HasPCLMULQDQ, xcpu.X86.HasBMI2, xcpu.X86.HasPOPCNT,
 		xcpu.X86.HasAVX, xcpu.X86.HasAVX2)
+	t.Logf("vaes_avx2: VAES=%t VPCLMULQDQ=%t", hasVAES, xcpu.X86.HasVPCLMULQDQ)
 	t.Logf("avx512: F=%t BW=%t DQ=%t VL=%t VBMI=%t VBMI2=%t VAES=%t VPCLMULQDQ=%t GFNI=%t",
 		xcpu.X86.HasAVX512F, xcpu.X86.HasAVX512BW, xcpu.X86.HasAVX512DQ, xcpu.X86.HasAVX512VL,
 		xcpu.X86.HasAVX512VBMI, xcpu.X86.HasAVX512VBMI2, xcpu.X86.HasAVX512VAES,
@@ -127,7 +136,7 @@ func TestUsableMatchesXSys(t *testing.T) {
 //nolint:paralleltest // it writes the x/sys feature flags, which parallel tests read
 func TestUsableFollowsEveryFeature(t *testing.T) {
 	sets := map[string]Set{
-		tierAVX512: AVX512(), tierAESNIAVX512: AESNIAVX512(), tierAESNI: AESNI(),
+		tierAVX512: AVX512(), tierVAESAVX2: VAESAVX2(), tierAESNIAVX512: AESNIAVX512(), tierAESNI: AESNI(),
 		tierNEONAES: NEONAES(), tierNEONSHA3: NEONSHA3(),
 	}
 
@@ -169,6 +178,13 @@ func TestISAs(t *testing.T) {
 			tierAESNI, AESNI(),
 			[]string{
 				"AES", "AVX", "AVX2", "BMI2", "CMOV", "PCLMULQDQ", "POPCNT", "SSE", "SSE2", "SSE3", "SSE4.1", "SSSE3",
+			},
+		},
+		{
+			tierVAESAVX2, VAESAVX2(),
+			[]string{
+				"AES", "AVX", "AVX2", "BMI2", "CMOV", "PCLMULQDQ", "POPCNT", "SSE", "SSE2", "SSE3", "SSE4.1", "SSSE3",
+				"VAES", "VPCLMULQDQ",
 			},
 		},
 		{
