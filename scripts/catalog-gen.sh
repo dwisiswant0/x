@@ -10,8 +10,9 @@ if [[ ! -f "${readme}" ]]; then
 fi
 
 # Collect module directories (relative to repo root). A go.mod under testdata
-# is a test fixture, not a module.
-mapfile -t module_dirs < <(find "${repo_root}" -name go.mod -type f -not -path '*/testdata/*' -print0 | xargs -0 -n1 dirname | sed "s|^${repo_root}/||" | sort)
+# is a test fixture, and one under an underscore-prefixed directory is a tool
+# the go command ignores; neither is a module.
+mapfile -t module_dirs < <(cd "${repo_root}" && find . -name go.mod -type f -not -path '*/testdata/*' -not -path '*/_*' -print0 | xargs -0 -n1 dirname | sed 's|^\./||' | sort)
 
 if [[ ${#module_dirs[@]} -eq 0 ]]; then
   echo "No modules found (go.mod)." >&2
