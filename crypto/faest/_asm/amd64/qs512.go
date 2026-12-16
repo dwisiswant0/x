@@ -16,6 +16,7 @@ import (
 
 // scratchQS512 is the scratch of the four-lane QS kernels: the most that any
 // of them lays out, which is the prover's forward S-box at lambda 192 and 256.
+// It must be that of core.scratchQS512.
 const scratchQS512 = 40960
 
 // laneAt returns the addresses of the byte of lane q at disp from p: the bytes
@@ -192,5 +193,17 @@ func (g *qsGen) zflush(w fw, dst Mem) {
 
 	if l > 128 {
 		VMOVDQU64(r.hi, dst.Offset(16))
+	}
+}
+
+// genQSAVX512 emits the kernels of the core-avx512 unit.
+func genQSAVX512() {
+	polys := newZPolys()
+
+	for _, lambda := range []int{128, 192, 256} {
+		for _, prove := range []bool{true, false} {
+			genSboxFwd(lambda, fourLanes, prove, polys)
+			genSboxInv(lambda, fourLanes, prove, polys)
+		}
 	}
 }

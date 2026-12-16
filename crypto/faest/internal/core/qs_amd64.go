@@ -383,10 +383,20 @@ func linKeys(p *params.Params, s *qsState, rkIdx, w0, n int, prove bool, scratch
 // qsRoundAESNI is qsRoundGeneric with the constraints in assembly: the S-boxes,
 // the inverse S-boxes and the linear terms. What stays in Go is the work on the
 // circuit bytes, which has no field products.
-//
-//nolint:cyclop,funlen,mnd,varnamelen // a port of one iteration of qs_encryption
 func qsRoundAESNI(
 	p *params.Params, s *qsState, rows, w, owfIn, owfOut []byte, b, r int, prove bool, scratch []byte,
+) {
+	qsRoundWith(false, p, s, rows, w, owfIn, owfOut, b, r, prove, scratch)
+}
+
+// qsRoundWith is qsRoundAESNI, with the S-boxes on 4 lanes in the avx512 tier
+// if wide is set. The tiers differ in the S-box kernels only, which a flag
+// picks, because a call through a function value would make the weights escape
+// to the heap.
+//
+//nolint:cyclop,funlen,mnd,varnamelen // a port of one iteration of qs_encryption
+func qsRoundWith(
+	wide bool, p *params.Params, s *qsState, rows, w, owfIn, owfOut []byte, b, r int, prove bool, scratch []byte,
 ) {
 	checkQSRound(p, s, rows, w, owfIn, owfOut, b, r, prove)
 	checkScratchQS(scratch)
@@ -424,7 +434,11 @@ func qsRoundAESNI(
 		}
 	}
 
-	sboxFwd(p, s, &fwd, bl, prove, scratch)
+	if wide {
+		sboxFwdAVX512(p, s, &fwd, bl, prove, scratch)
+	} else {
+		sboxFwd(p, s, &fwd, bl, prove, scratch)
+	}
 
 	if !p.EM || !prove {
 		linKeys(p, s, (2*r+1)*bl, k0, bl, prove, scratch)
@@ -446,7 +460,11 @@ func qsRoundAESNI(
 		inv[i] = uint16(k0 + 4*cc + rp) //nolint:gosec // as above
 	}
 
-	sboxInv(p, s, &inv, bl, prove, scratch)
+	if wide {
+		sboxInvAVX512(p, s, &inv, bl, prove, scratch)
+	} else {
+		sboxInv(p, s, &inv, bl, prove, scratch)
+	}
 
 	if r != p.Rounds/2-1 {
 		q.mixColumns(r)
