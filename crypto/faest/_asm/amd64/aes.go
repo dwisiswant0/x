@@ -10,12 +10,15 @@ import (
 )
 
 // The AES kernels port fast/aes.h and its callers (leaves.h, tree.h) with
-// one lane of 4 keys per group (LANES=1, BATCH=4). The key schedule of a group
-// runs on all 4 keys at once, transposed so that a vector holds one word of
-// each key (ks_init, ks_round_key). The schedule goes to scratch round by round
-// and the encryption then reads the round keys from there: the generator has
-// no way to spill registers, and the scratch is where the secrets of a signing
-// run belong anyway.
+// one lane of 4 keys per group (LANES=1, BATCH=4). A kernel takes the number of
+// 128-bit lanes of its vectors, as in qs.go, and the sites that depend on it go
+// through the lane helpers (vecOf, vbcast, loadKeys, laneCtr, storeLane,
+// lanePtrs, stageDisp and foldGroup), which have code for oneLane only. The key
+// schedule of a group runs on all 4 keys at once, transposed so that a vector
+// holds one word of each key (ks_init, ks_round_key). The schedule goes to
+// scratch round by round and the encryption then reads the round keys from
+// there: the generator has no way to spill registers, and the scratch is where
+// the secrets of a signing run belong anyway.
 
 // The layout of the scratch that the AES kernels use. scratchAES is the number
 // of bytes. The Go side (aes.ScratchAESNI) must say the same; the test in
@@ -79,6 +82,7 @@ func newAESData() aesData {
 // ksGen emits the key schedule of one group of 4 keys.
 type ksGen struct {
 	lambda, rounds int
+	lanes          int
 	scr            GPVirtual
 	rkBase         int // the displacement of the group's round keys in scratch
 	data           aesData
@@ -86,6 +90,43 @@ type ksGen struct {
 }
 
 func roundsOf(lambda int) int { return lambda/32 + 6 }
+
+// noLanes is the panic message of a lane helper that has no code for lanes.
+func noLanes(helper string, lanes int) string {
+	return fmt.Sprintf("aes: %s has no code for %d lanes", helper, lanes)
+}
+
+// vecOf returns a new vector register: an xmm for one lane. Most instructions
+// of the AES kernels are the same for any number of lanes, because each acts
+// on every 128-bit lane of the register alike, and only the register type
+// changes. The other lane helpers cover the ones that aren't.
+func vecOf(lanes int) VecVirtual {
+	if lanes == oneLane {
+		return XMM()
+	}
+
+	panic(noLanes("vecOf", lanes))
+}
+
+// vload returns the vector that holds m, whose lanes are in memory one after
+// the other.
+func vload(lanes int, m Op) VecVirtual {
+	v := vecOf(lanes)
+	VMOVDQU(m, v)
+
+	return v
+}
+
+// vbcast returns the vector that holds the 16 bytes at m in every lane.
+func vbcast(lanes int, m Op) VecVirtual {
+	if lanes == oneLane {
+		return vload(lanes, m)
+	}
+
+	panic(noLanes("vbcast", lanes))
+}
+
+func (k *ksGen) vec() VecVirtual { return vecOf(k.lanes) }
 
 func (k *ksGen) z(i int) Mem {
 	return at(k.scr, zOff+16*(ksChain0+i))
@@ -98,14 +139,14 @@ func rkMem(scr GPVirtual, base, r, q int) Mem {
 }
 
 // transpose4x32 is aes.h:1-12.
-func transpose4x32(a, b, c, d VecVirtual) (VecVirtual, VecVirtual, VecVirtual, VecVirtual) {
-	t0, t1, t2, t3 := XMM(), XMM(), XMM(), XMM()
+func (k *ksGen) transpose4x32(a, b, c, d VecVirtual) (VecVirtual, VecVirtual, VecVirtual, VecVirtual) {
+	t0, t1, t2, t3 := k.vec(), k.vec(), k.vec(), k.vec()
 	VPUNPCKLDQ(b, a, t0)
 	VPUNPCKHDQ(b, a, t1)
 	VPUNPCKLDQ(d, c, t2)
 	VPUNPCKHDQ(d, c, t3)
 
-	ra, rb, rc, rd := XMM(), XMM(), XMM(), XMM()
+	ra, rb, rc, rd := k.vec(), k.vec(), k.vec(), k.vec()
 	VPUNPCKLQDQ(t2, t0, ra)
 	VPUNPCKHQDQ(t2, t0, rb)
 	VPUNPCKLQDQ(t3, t1, rc)
@@ -123,7 +164,7 @@ func (k *ksGen) subWords(t VecVirtual, rot bool, key Op) VecVirtual {
 		mask = k.rot
 	}
 
-	s := XMM()
+	s := k.vec()
 	VPSHUFB(mask, t, s)
 	VAESENCLAST(key, s, s)
 
@@ -131,16 +172,13 @@ func (k *ksGen) subWords(t VecVirtual, rot bool, key Op) VecVirtual {
 }
 
 // load returns the vector that holds m.
-func load(m Op) VecVirtual {
-	v := XMM()
-	VMOVDQU(m, v)
+func load(m Op) VecVirtual { return vload(oneLane, m) }
 
-	return v
-}
+func (k *ksGen) load(m Op) VecVirtual { return vload(k.lanes, m) }
 
 // xorOf returns the XOR of the vectors.
-func xorOf(first VecVirtual, rest ...Op) VecVirtual {
-	v := XMM()
+func (k *ksGen) xorOf(first VecVirtual, rest ...Op) VecVirtual {
+	v := k.vec()
 	VMOVDQA(first, v)
 
 	for _, r := range rest {
@@ -153,33 +191,48 @@ func xorOf(first VecVirtual, rest ...Op) VecVirtual {
 // storeRK writes round key r of the 4 keys after transposing a, b, c, d,
 // which hold its words.
 func (k *ksGen) storeRK(r int, a, b, c, d VecVirtual) {
-	a, b, c, d = transpose4x32(a, b, c, d)
+	a, b, c, d = k.transpose4x32(a, b, c, d)
 
 	for q, v := range []VecVirtual{a, b, c, d} {
 		VMOVDQU(v, rkMem(k.scr, k.rkBase, r, q))
 	}
 }
 
+// loadKeys returns vector q of the keys at kp: size bytes, 16 or 8, from
+// offset off of each key in its lane, and zero above them. It is V_LOAD_LANES
+// (vaes_avx2.c:70-84), which fills one lane per key.
+func (k *ksGen) loadKeys(kp [4]GPVirtual, q, off, size int) VecVirtual {
+	if k.lanes != oneLane {
+		panic(noLanes("loadKeys", k.lanes))
+	}
+
+	v := k.vec()
+	if size == 8 {
+		VMOVQ(at(kp[q], off), v)
+	} else {
+		VMOVDQU(at(kp[q], off), v)
+	}
+
+	return v
+}
+
 // expand writes the round keys of the 4 keys at kp[0..3], each of lambda/8
 // bytes, to scratch. It is ks_init and ks_round_key (aes.h:22-135).
 func (k *ksGen) expand(kp [4]GPVirtual) {
-	k.rot = load(k.data.shufRot)
-	k.plain = load(k.data.shufPlain)
+	k.rot = vbcast(k.lanes, k.data.shufRot)
+	k.plain = vbcast(k.lanes, k.data.shufPlain)
 
 	var klo, khi [4]VecVirtual
 
 	for q := range 4 {
-		klo[q] = XMM()
-		VMOVDQU(at(kp[q], 0), klo[q])
+		klo[q] = k.loadKeys(kp, q, 0, 16)
 		VMOVDQU(klo[q], rkMem(k.scr, k.rkBase, 0, q))
-
-		khi[q] = XMM()
 
 		switch k.lambda {
 		case 192:
-			VMOVQ(at(kp[q], 16), khi[q])
+			khi[q] = k.loadKeys(kp, q, 16, 8)
 		case 256:
-			VMOVDQU(at(kp[q], 16), khi[q])
+			khi[q] = k.loadKeys(kp, q, 16, 16)
 			VMOVDQU(khi[q], rkMem(k.scr, k.rkBase, 1, q))
 		}
 	}
@@ -198,38 +251,38 @@ func (k *ksGen) expand(kp [4]GPVirtual) {
 // initZ is ks_init (aes.h:22-61): it transposes the key words and sets the
 // first values of the z chain, and for 192 bits also the first words.
 func (k *ksGen) initZ(klo, khi [4]VecVirtual) {
-	a, b, c, d := transpose4x32(klo[0], klo[1], klo[2], klo[3])
+	a, b, c, d := k.transpose4x32(klo[0], klo[1], klo[2], klo[3])
 
 	switch k.lambda {
 	case 128:
 		k.storeZ(0, d)
-		k.storeZ(-1, xorOf(c, d))
-		k.storeZ(-2, xorOf(b, d))
-		k.storeZ(-3, xorOf(xorOf(a, b), c, d))
+		k.storeZ(-1, k.xorOf(c, d))
+		k.storeZ(-2, k.xorOf(b, d))
+		k.storeZ(-3, k.xorOf(k.xorOf(a, b), c, d))
 	case 256:
-		e, f, g, h := transpose4x32(khi[0], khi[1], khi[2], khi[3])
+		e, f, g, h := k.transpose4x32(khi[0], khi[1], khi[2], khi[3])
 
 		k.storeZ(0, d)
-		k.storeZ(-2, xorOf(c, d))
-		k.storeZ(-4, xorOf(b, d))
-		k.storeZ(-6, xorOf(xorOf(a, b), c, d))
+		k.storeZ(-2, k.xorOf(c, d))
+		k.storeZ(-4, k.xorOf(b, d))
+		k.storeZ(-6, k.xorOf(k.xorOf(a, b), c, d))
 		k.storeZ(1, h)
-		k.storeZ(-1, xorOf(g, h))
-		k.storeZ(-3, xorOf(f, h))
-		k.storeZ(-5, xorOf(xorOf(e, f), g, h))
+		k.storeZ(-1, k.xorOf(g, h))
+		k.storeZ(-3, k.xorOf(f, h))
+		k.storeZ(-5, k.xorOf(k.xorOf(e, f), g, h))
 	default:
-		e, f, _, _ := transpose4x32(khi[0], khi[1], khi[2], khi[3])
+		e, f, _, _ := k.transpose4x32(khi[0], khi[1], khi[2], khi[3])
 
 		for i, v := range []VecVirtual{a, b, c, d, e, f} {
 			VMOVDQU(v, k.w(i))
 		}
 
 		k.storeZ(0, f)
-		k.storeZ(-1, xorOf(e, f))
-		k.storeZ(-2, xorOf(d, f))
-		k.storeZ(-3, xorOf(xorOf(c, d), e, f))
-		k.storeZ(-4, xorOf(b, f))
-		k.storeZ(-5, xorOf(xorOf(a, b), e, f))
+		k.storeZ(-1, k.xorOf(e, f))
+		k.storeZ(-2, k.xorOf(d, f))
+		k.storeZ(-3, k.xorOf(k.xorOf(c, d), e, f))
+		k.storeZ(-4, k.xorOf(b, f))
+		k.storeZ(-5, k.xorOf(k.xorOf(a, b), e, f))
 	}
 }
 
@@ -241,31 +294,31 @@ func (k *ksGen) roundKey(r int) {
 
 	switch k.lambda {
 	case 128:
-		z := k.subWords(load(k.z(r-1)), true, xorOf(load(k.z(r-4)), k.data.rconAt(r-1)))
+		z := k.subWords(k.load(k.z(r-1)), true, k.xorOf(k.load(k.z(r-4)), k.data.rconAt(r-1)))
 		k.storeZ(r, z)
-		a = xorOf(xorOf(z, k.z(r-1)), k.z(r-2), k.z(r-3))
-		b = xorOf(z, k.z(r-2))
-		c = xorOf(z, k.z(r-1))
+		a = k.xorOf(k.xorOf(z, k.z(r-1)), k.z(r-2), k.z(r-3))
+		b = k.xorOf(z, k.z(r-2))
+		c = k.xorOf(z, k.z(r-1))
 		d = z
 	case 256:
 		var z VecVirtual
 		if r%2 == 0 {
-			z = k.subWords(load(k.z(r-1)), true, xorOf(load(k.z(r-8)), k.data.rconAt(r/2-1)))
+			z = k.subWords(k.load(k.z(r-1)), true, k.xorOf(k.load(k.z(r-8)), k.data.rconAt(r/2-1)))
 		} else {
-			z = k.subWords(load(k.z(r-1)), false, load(k.z(r-8)))
+			z = k.subWords(k.load(k.z(r-1)), false, k.load(k.z(r-8)))
 		}
 
 		k.storeZ(r, z)
-		c = xorOf(z, k.z(r-2))
-		a = xorOf(c, k.z(r-4), k.z(r-6))
-		b = xorOf(z, k.z(r-4))
+		c = k.xorOf(z, k.z(r-2))
+		a = k.xorOf(c, k.z(r-4), k.z(r-6))
+		b = k.xorOf(z, k.z(r-4))
 		d = z
 	default:
 		for n := (4*r-1)/6 + 1; n <= (4*r+3)/6; n++ {
 			k.group192(n)
 		}
 
-		a, b, c, d = load(k.w(4*r)), load(k.w(4*r+1)), load(k.w(4*r+2)), load(k.w(4*r+3))
+		a, b, c, d = k.load(k.w(4*r)), k.load(k.w(4*r+1)), k.load(k.w(4*r+2)), k.load(k.w(4*r+3))
 	}
 
 	k.storeRK(r, a, b, c, d)
@@ -273,17 +326,17 @@ func (k *ksGen) roundKey(r int) {
 
 // group192 is ks192_group (aes.h:77-95).
 func (k *ksGen) group192(n int) {
-	y := k.subWords(load(k.z(n-1)), true,
-		xorOf(xorOf(load(k.z(n-2)), k.z(n-4)), k.z(n-6), k.data.rconAt(n-1)))
-	y1 := xorOf(y, k.z(n-1))
+	y := k.subWords(k.load(k.z(n-1)), true,
+		k.xorOf(k.xorOf(k.load(k.z(n-2)), k.z(n-4)), k.z(n-6), k.data.rconAt(n-1)))
+	y1 := k.xorOf(y, k.z(n-1))
 
 	k.storeZ(n, y)
 	VMOVDQU(y, k.w(6*n+5))
 	VMOVDQU(y1, k.w(6*n+4))
-	VMOVDQU(xorOf(y, k.z(n-2)), k.w(6*n+3))
-	VMOVDQU(xorOf(y1, k.z(n-2), k.z(n-3)), k.w(6*n+2))
-	VMOVDQU(xorOf(y, k.z(n-4)), k.w(6*n+1))
-	VMOVDQU(xorOf(y1, k.z(n-4), k.z(n-5)), k.w(6*n))
+	VMOVDQU(k.xorOf(y, k.z(n-2)), k.w(6*n+3))
+	VMOVDQU(k.xorOf(y1, k.z(n-2), k.z(n-3)), k.w(6*n+2))
+	VMOVDQU(k.xorOf(y, k.z(n-4)), k.w(6*n+1))
+	VMOVDQU(k.xorOf(y1, k.z(n-4), k.z(n-5)), k.w(6*n))
 }
 
 // encrypt runs the rounds after the first on the states. rk gives the round
@@ -375,21 +428,10 @@ func tailCopy(l *labelGen, scr, dst, length GPVirtual, srcDisp int) {
 	}
 }
 
-// laneCtr returns the counter block of a lane: iv with tw added to its last
-// word (aes.h counter_block, leaves.h:310-316). tw is a 32-bit register or a
-// memory operand.
-func laneCtr(iv VecVirtual, tw Op) VecVirtual {
-	t := XMM()
-	VPXOR(t, t, t)
-	VPINSRD(Imm(3), tw, t, t)
-	VPADDD(iv, t, t)
-
-	return t
-}
-
 // aesKernel is the state that the emitters of one AES kernel share.
 type aesKernel struct {
 	lambda, rounds int
+	lanes          int
 	data           aesData
 	labels         *labelGen
 	scr            GPVirtual
@@ -398,23 +440,70 @@ type aesKernel struct {
 
 // newAESKernel starts the function of the kernel with the given name and
 // loads the parameters that every AES kernel has.
-func newAESKernel(kind string, lambda int, data aesData) *aesKernel {
+func newAESKernel(kind string, lambda, lanes int, data aesData) *aesKernel {
 	name := fmt.Sprintf("%s%dAESNI", kind, lambda)
 	Implement(name)
 	Attributes(NOSPLIT)
 
 	return &aesKernel{
-		lambda: lambda, rounds: roundsOf(lambda), data: data, labels: newLabels(name),
-		scr: loadGP(Param("scratch").Base()), iv: load(at(loadGP(Param("iv")), 0)),
+		lambda: lambda, rounds: roundsOf(lambda), lanes: lanes, data: data, labels: newLabels(name),
+		scr: loadGP(Param("scratch").Base()), iv: vbcast(lanes, at(loadGP(Param("iv")), 0)),
 	}
+}
+
+func (k *aesKernel) vec() VecVirtual { return vecOf(k.lanes) }
+
+// laneCtr returns the counter block of a lane: iv with tw added to its last
+// word (aes.h counter_block, leaves.h:310-316). tw is a 32-bit register or a
+// memory operand.
+func (k *aesKernel) laneCtr(tw Op) VecVirtual {
+	if k.lanes != oneLane {
+		panic(noLanes("laneCtr", k.lanes))
+	}
+
+	t := k.vec()
+	VPXOR(t, t, t)
+	VPINSRD(Imm(3), tw, t, t)
+	VPADDD(k.iv, t, t)
+
+	return t
+}
+
+// storeLane writes lane g of v to m, 16 bytes (V_STORE_LANE_PART with n = 16,
+// vaes_avx2.c:86-98).
+func (k *aesKernel) storeLane(v VecVirtual, g int, m Mem) {
+	if k.lanes != oneLane || g != 0 {
+		panic(noLanes("storeLane", k.lanes))
+	}
+
+	VMOVDQU(v, m)
+}
+
+// lanePtrs computes the pointers of the lanes of a group: see [lanePtrs].
+func (k *aesKernel) lanePtrs(base GPVirtual, step Op, rest GPVirtual) [4]GPVirtual {
+	if k.lanes != oneLane {
+		panic(noLanes("lanePtrs", k.lanes))
+	}
+
+	return lanePtrs(base, step, rest)
+}
+
+// stageDisp is the displacement in scratch of lane g of the staged vector i,
+// which the slow path of prgBlocks copies byte by byte (see tailCopy).
+func (k *aesKernel) stageDisp(i, g int) int {
+	if k.lanes != oneLane || g != 0 {
+		panic(noLanes("stageDisp", k.lanes))
+	}
+
+	return stageOff + 16*i
 }
 
 // schedule writes the round keys of the group of 4 keys at kp to the group's
 // place in scratch.
 func (k *aesKernel) schedule(kp [4]GPVirtual, group int) {
 	ks := &ksGen{
-		lambda: k.lambda, rounds: k.rounds, scr: k.scr, rkBase: rkOff + group*rkGroup, data: k.data,
-		rot: nil, plain: nil,
+		lambda: k.lambda, rounds: k.rounds, lanes: k.lanes, scr: k.scr, rkBase: rkOff + group*rkGroup,
+		data: k.data, rot: nil, plain: nil,
 	}
 	ks.expand(kp)
 }
@@ -427,15 +516,15 @@ func genAES() {
 	data := newAESData()
 
 	for _, lambda := range []int{128, 192, 256} {
-		genPRGMany(lambda, data)
-		genExpandLevel(lambda, data)
-		genVoleRows(lambda, data)
+		genPRGMany(lambda, oneLane, data)
+		genExpandLevel(lambda, oneLane, data)
+		genVoleRows(lambda, oneLane, data)
 	}
 }
 
 // genPRGMany emits prgMany<lambda>AESNI: prg_many (leaves.h:279-333).
-func genPRGMany(lambda int, data aesData) {
-	k := newAESKernel("prgMany", lambda, data)
+func genPRGMany(lambda, lanes int, data aesData) {
+	k := newAESKernel("prgMany", lambda, lanes, data)
 
 	keys := loadGP(Param("keys").Base())
 	tweaks := loadGP(Param("tweaks").Base())
@@ -451,17 +540,17 @@ func genPRGMany(lambda int, data aesData) {
 	SUBQ(first, rest)
 	DECQ(rest)
 
-	kp := lanePtrs(keys, addrOf(Param("keyStride")), rest)
-	tp := lanePtrs(tweaks, imm32(4), rest)
+	kp := k.lanePtrs(keys, addrOf(Param("keyStride")), rest)
+	tp := k.lanePtrs(tweaks, imm32(4), rest)
 
 	k.schedule(kp, 0)
 
 	var ctr [4]VecVirtual
 	for q := range ctr {
-		ctr[q] = laneCtr(k.iv, at(tp[q], 0))
+		ctr[q] = k.laneCtr(at(tp[q], 0))
 	}
 
-	k.prgBlocks(ctr, lanePtrs(out, addrOf(Param("outStride")), rest))
+	k.prgBlocks(ctr, k.lanePtrs(out, addrOf(Param("outStride")), rest))
 
 	ADDQ(Imm(4), first)
 	advance4(keys, addrOf(Param("keyStride")))
@@ -503,7 +592,7 @@ func (k *aesKernel) prgBlocks(ctr [4]VecVirtual, op [4]GPVirtual) {
 
 	for b := range 2 {
 		for q := range 4 {
-			VMOVDQU(states[4*b+q], atIdx(op[q], off, 16*b))
+			k.storeLane(states[4*b+q], 0, atIdx(op[q], off, 16*b))
 		}
 	}
 
@@ -521,7 +610,7 @@ func (k *aesKernel) prgBlocks(ctr [4]VecVirtual, op [4]GPVirtual) {
 	Label(slow)
 
 	for i, s := range states {
-		VMOVDQU(s, at(k.scr, stageOff+16*i))
+		VMOVDQU(s, at(k.scr, k.stageDisp(i, 0)))
 	}
 
 	remain := GP64()
@@ -531,7 +620,7 @@ func (k *aesKernel) prgBlocks(ctr [4]VecVirtual, op [4]GPVirtual) {
 	for q := range 4 {
 		dst := GP64()
 		LEAQ(atIdx(op[q], off, 0), dst)
-		k.partialBlocks(dst, remain, stageOff+16*q, stageOff+16*(4+q))
+		k.partialBlocks(dst, remain, k.stageDisp(q, 0), k.stageDisp(4+q, 0))
 	}
 
 	Label(done)
@@ -540,7 +629,7 @@ func (k *aesKernel) prgBlocks(ctr [4]VecVirtual, op [4]GPVirtual) {
 // start returns the state of block b after the counter block ctr and the
 // first round key of lane q.
 func (k *aesKernel) start(ctr VecVirtual, b, q int) VecVirtual {
-	s := XMM()
+	s := k.vec()
 	VPADDD(k.data.incAt(b), ctr, s)
 	VPXOR(k.rk(q, 0), s, s)
 
@@ -588,8 +677,8 @@ func (k *aesKernel) partialBlocks(dst, remain GPVirtual, disp0, disp1 int) {
 // genExpandLevel emits expandLevel<lambda>AESNI: expand_level and expand_batch
 // (tree.h:57-100). It runs from the last batch of 4 nodes down to the first,
 // and a batch that goes past the last node repeats it.
-func genExpandLevel(lambda int, data aesData) {
-	k := newAESKernel("expandLevel", lambda, data)
+func genExpandLevel(lambda, lanes int, data aesData) {
+	k := newAESKernel("expandLevel", lambda, lanes, data)
 	lb := lambda / 8
 	nodes := loadGP(Param("nodes").Base())
 	count := loadGP(Param("count"))
@@ -612,11 +701,11 @@ func genExpandLevel(lambda int, data aesData) {
 	IMUL3Q(imm32(lb), base, parents)
 	ADDQ(nodes, parents)
 
-	pp := lanePtrs(parents, imm32(lb), rest)
+	pp := k.lanePtrs(parents, imm32(lb), rest)
 	cbase := GP64()
 	IMUL3Q(imm32(2*lb), base, cbase)
 	ADDQ(nodes, cbase)
-	cp := lanePtrs(cbase, imm32(2*lb), rest)
+	cp := k.lanePtrs(cbase, imm32(2*lb), rest)
 
 	k.schedule(pp, 0)
 	k.expandBlocks(laneTweaks(first, base, rest), cp)
@@ -657,7 +746,7 @@ func (k *aesKernel) expandBlocks(tw [4]GPVirtual, cp [4]GPVirtual) {
 
 	var ctr [4]VecVirtual
 	for q := range ctr {
-		ctr[q] = laneCtr(k.iv, tw[q])
+		ctr[q] = k.laneCtr(tw[q])
 	}
 
 	for chunk := 0; 2*chunk < nblocks; chunk++ {
@@ -674,7 +763,7 @@ func (k *aesKernel) expandBlocks(tw [4]GPVirtual, cp [4]GPVirtual) {
 
 		for b := range n {
 			for q := range 4 {
-				VMOVDQU(states[4*b+q], at(cp[q], 16*(2*chunk+b)))
+				k.storeLane(states[4*b+q], 0, at(cp[q], 16*(2*chunk+b)))
 			}
 		}
 	}
@@ -686,8 +775,12 @@ func (k *aesKernel) expandBlocks(tw [4]GPVirtual, cp [4]GPVirtual) {
 // t of all 4.
 type fold struct{ p0, p1, t VecVirtual }
 
-func foldGroup(x []VecVirtual) fold {
-	f := fold{p0: XMM(), p1: XMM(), t: XMM()}
+func (k *aesKernel) foldGroup(x []VecVirtual) fold {
+	if k.lanes != oneLane {
+		panic(noLanes("foldGroup", k.lanes))
+	}
+
+	f := fold{p0: k.vec(), p1: k.vec(), t: k.vec()}
 	VPXOR(x[3], x[1], f.p0)
 	VPXOR(x[3], x[2], f.p1)
 	VPXOR(x[1], x[0], f.t)
@@ -700,8 +793,8 @@ func foldGroup(x []VecVirtual) fold {
 // accumulators of aes.VoleRows (leaves.h:224-259). The 16 seeds are 4 groups,
 // each with its own round keys in scratch. A pass encrypts 2 groups, 8 blocks
 // at a time.
-func genVoleRows(lambda int, data aesData) {
-	k := newAESKernel("voleRows", lambda, data)
+func genVoleRows(lambda, lanes int, data aesData) {
+	k := newAESKernel("voleRows", lambda, lanes, data)
 
 	seed := loadGP(Param("seeds").Base())
 	stride := GP64()
@@ -718,7 +811,7 @@ func genVoleRows(lambda int, data aesData) {
 		k.schedule(kp, g)
 	}
 
-	ctr := laneCtr(k.iv, loadGP32(Param("tweak")))
+	ctr := k.laneCtr(loadGP32(Param("tweak")))
 	total := loadGP(Param("total").Base())
 	acc := [4]GPVirtual{GP64(), GP64(), GP64(), GP64()}
 	MOVQ(loadGP(Param("acc").Base()), acc[0])
@@ -796,7 +889,7 @@ func (k *aesKernel) volePass(ctr VecVirtual, g0 int) [2]fold {
 
 	for g := g0; g < g0+2; g++ {
 		for q := range 4 {
-			s := XMM()
+			s := k.vec()
 			VPXOR(rkMem(k.scr, rkOff+g*rkGroup, 0, q), ctr, s)
 			states = append(states, s)
 		}
@@ -804,5 +897,5 @@ func (k *aesKernel) volePass(ctr VecVirtual, g0 int) [2]fold {
 
 	encrypt(states, k.rounds, func(i, r int) Mem { return rkMem(k.scr, rkOff+(g0+i/4)*rkGroup, r, i%4) })
 
-	return [2]fold{foldGroup(states[0:4]), foldGroup(states[4:8])}
+	return [2]fold{k.foldGroup(states[0:4]), k.foldGroup(states[4:8])}
 }
