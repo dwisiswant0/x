@@ -163,29 +163,36 @@ func kc8PtrTable(scr GPVirtual, off int, first, last, base GPVirtual, stride Op)
 }
 
 // kc8Transpose transposes the 8x8 matrix of 64-bit words whose rows are Z0-Z7
-// into Z8-Z15. It is its own inverse. It follows transpose8x64 of upstream's
-// x86_keccak_avx512.h, with the operands in Go's order.
+// into Z8-Z15. It is its own inverse.
 func kc8Transpose() {
-	// t: the unpacks of the row pairs, in Z8-Z15.
+	transpose8x64((*[8]Register)(kc8Zmm[:8]), (*[8]Register)(kc8Zmm[8:16]))
+}
+
+// transpose8x64 transposes the 8x8 matrix of 64-bit words whose rows are the
+// vectors rows into the vectors cols, which it also uses for the unpacks, and
+// overwrites rows. It follows transpose8x64 of upstream's x86_keccak_avx512.h,
+// with the operands in Go's order.
+func transpose8x64[V Op](rows, cols *[8]V) {
+	// t: the unpacks of the row pairs, in cols.
 	for i := 0; i < 8; i += 2 {
-		VPUNPCKLQDQ(kc8Zmm[i+1], kc8Zmm[i], kc8Zmm[8+i])
-		VPUNPCKHQDQ(kc8Zmm[i+1], kc8Zmm[i], kc8Zmm[8+i+1])
+		VPUNPCKLQDQ(rows[i+1], rows[i], cols[i])
+		VPUNPCKHQDQ(rows[i+1], rows[i], cols[i+1])
 	}
 
-	// u: the 128-bit lanes of t that are even and odd, in Z0-Z7.
+	// u: the 128-bit lanes of t that are even and odd, in rows.
 	for h := 0; h < 8; h += 4 {
-		t0, t1, t2, t3 := kc8Zmm[8+h], kc8Zmm[8+h+1], kc8Zmm[8+h+2], kc8Zmm[8+h+3]
+		t0, t1, t2, t3 := cols[h], cols[h+1], cols[h+2], cols[h+3]
 
-		VSHUFI64X2(imm(0x88), t2, t0, kc8Zmm[h])
-		VSHUFI64X2(imm(0x88), t3, t1, kc8Zmm[h+1])
-		VSHUFI64X2(imm(0xdd), t2, t0, kc8Zmm[h+2])
-		VSHUFI64X2(imm(0xdd), t3, t1, kc8Zmm[h+3])
+		VSHUFI64X2(imm(0x88), t2, t0, rows[h])
+		VSHUFI64X2(imm(0x88), t3, t1, rows[h+1])
+		VSHUFI64X2(imm(0xdd), t2, t0, rows[h+2])
+		VSHUFI64X2(imm(0xdd), t3, t1, rows[h+3])
 	}
 
-	// The columns, in Z8-Z15.
+	// The columns, in cols.
 	for i := range 4 {
-		VSHUFI64X2(imm(0x88), kc8Zmm[4+i], kc8Zmm[i], kc8Zmm[8+i])
-		VSHUFI64X2(imm(0xdd), kc8Zmm[4+i], kc8Zmm[i], kc8Zmm[8+4+i])
+		VSHUFI64X2(imm(0x88), rows[4+i], rows[i], cols[i])
+		VSHUFI64X2(imm(0xdd), rows[4+i], rows[i], cols[4+i])
 	}
 }
 

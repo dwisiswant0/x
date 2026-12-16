@@ -468,7 +468,7 @@ var kernelSlots = []kslot{
 	{
 		name:   "lift",
 		shapes: setShapes(),
-		bench:  []kshape{{name: "FAEST-128f", set: params.FAEST128f}, {name: "FAEST-256s", set: params.FAEST256s}},
+		bench:  benchSetShapes(),
 		vary: func(s kshape, x, _ uint16) kshape {
 			s.pad = int(x) % 200
 
@@ -522,6 +522,20 @@ func setShapes() []kshape {
 
 	for _, p := range params.All {
 		out = append(out, kshape{name: p.KeygenName, set: p}, kshape{name: p.KeygenName + "/pad", set: p, pad: 64})
+	}
+
+	return out
+}
+
+// benchSetShapes returns one shape for each parameter set, without padding
+// between the columns.
+//
+//nolint:exhaustruct,exhaustruct_v5 // a shape sets the fields its slot reads
+func benchSetShapes() []kshape {
+	out := make([]kshape, 0, len(params.All))
+
+	for _, p := range params.All {
+		out = append(out, kshape{name: p.KeygenName, set: p})
 	}
 
 	return out
