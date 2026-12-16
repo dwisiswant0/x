@@ -76,9 +76,19 @@ func avx512Scratch(p *params.Params) int {
 //nolint:gochecknoglobals // the tier tables are read-only values, as upstream's vtables are
 var vaesAVX2Kernels = func() *kernels {
 	tbl := *aesniKernels
+	tbl.scratchNeed = vaesAVX2Scratch
+	tbl.prgMany = aes.PRGManyVAESAVX2
+	tbl.expandLevel = aes.ExpandLevelVAESAVX2
+	tbl.voleRows = aes.VoleRowsVAESAVX2
 
 	return &tbl
 }()
+
+// vaesAVX2Scratch is the scratch that the kernels of the vaes_avx2 table need.
+// The table still holds aesni kernels, so it covers theirs.
+func vaesAVX2Scratch(p *params.Params) int {
+	return max(aesniScratch(p), aes.ScratchVAESAVX2)
+}
 
 // aesniAVX512Kernels is the table of the aesni_avx512 tier: that of aesni,
 // with the Keccak kernels of the avx512 tier. libfaest builds the tier from
