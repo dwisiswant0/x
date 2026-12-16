@@ -125,7 +125,10 @@ jobs:
   # aesni_avx512. -adl models an Alder Lake CPU, which has AVX2, VAES and
   # VPCLMULQDQ but no AVX-512, so it must fall back to vaes_avx2. -hsw models
   # a Haswell CPU, which has AVX2 but none of those, so it must fall back to
-  # aesni.
+  # aesni. A 4-vCPU EPYC 7763 has VAES, so SDE runs the vaes_avx2 kernels there
+  # without emulating anything: the -adl legs check the predicate, and the
+  # known-answer test of the f sets took 26 to 28 seconds on 4 CPUs and 46 to 48
+  # on 2.
   test-amd64-avx512-sde:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -212,6 +215,7 @@ jobs:
           FAEST_IMPLEMENTATION=aesni_avx512 sde skx root 210 -test.run '^TestKAT$/^aesni_avx512$/f$'
           sde adl cpu 90
           GOMAXPROCS=1 FAEST_WANT_DEFAULT=vaes_avx2 sde adl core 90
+          FAEST_IMPLEMENTATION=vaes_avx2 sde adl root 160 -test.run '^TestKAT$/^vaes_avx2$/f$'
           GOMAXPROCS=1 FAEST_WANT_DEFAULT=aesni sde hsw core 90
 
   # vet checks each architecture on its own, so that asmdecl sees the assembly
