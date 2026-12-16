@@ -11,7 +11,8 @@
 // Detection comes from [golang.org/x/sys/cpu]. It honours the cpu.<name>=off
 // options of GODEBUG, so GODEBUG=cpu.avx2=off (amd64), or GODEBUG=cpu.aes=off
 // or GODEBUG=cpu.sha3=off (arm64), makes the matching tier unusable.
-// GODEBUG=cpu.avx512f=off makes the avx512 tier unusable and leaves aesni.
+// GODEBUG=cpu.avx512f=off makes the avx512 and aesni_avx512 tiers unusable and
+// leaves aesni.
 package cpu
 
 import (
@@ -113,6 +114,21 @@ func NEONSHA3() Set {
 	}
 }
 
+// AESNIAVX512 returns the features of the aesni_avx512 tier, which libfaest
+// names x86 && avx512 (faest.c:38-40), where avx512 is F, BW, DQ and VL
+// (faest.c:26-27). The list adds AVX2, as AVX512's does.
+//
+// The baseline is that of AESNI. The tier needs none of the AVX-512 extensions
+// that the avx512 tier adds, so a CPU that has only the base four, such as
+// Skylake-SP, can run it, and so can one that has the extensions but has
+// switched one off through GODEBUG.
+func AESNIAVX512() Set {
+	return Set{
+		features: slices.Concat(x86(), avx2(), avx512Base()),
+		baseline: []string{"SSE", "SSE2", "SSE3", "SSSE3", "SSE4.1", "AVX", "CMOV"},
+	}
+}
+
 // AVX512 returns the features of the avx512 tier, which libfaest names
 // x86 && avx512 && vbmi && vbmi2 && vaes && vpclmulqdq && gfni
 // (faest.c:29-33), where avx512 is F, BW, DQ and VL (faest.c:26-27). The
@@ -125,7 +141,7 @@ func NEONSHA3() Set {
 // 21.3.0 or later instead.
 func AVX512() Set {
 	return Set{
-		features: slices.Concat(x86(), avx2(), avx512()),
+		features: slices.Concat(x86(), avx2(), avx512Base(), avx512Ext()),
 		baseline: []string{"SSE", "SSE2", "SSE3", "SSSE3", "SSE4.1", "AVX", "CMOV"},
 	}
 }
@@ -146,17 +162,24 @@ func avx2() []feature {
 	return []feature{{isa: "AVX2", option: "avx2", has: &xcpu.X86.HasAVX2}}
 }
 
-// avx512 is faest_runtime_has_avx512f, _avx512bw, _avx512dq, _avx512vl,
-// _avx512vbmi, _avx512vbmi2, _vaes, _vpclmulqdq and _gfni.
+// avx512Base is faest_runtime_has_avx512f, _avx512bw, _avx512dq and
+// _avx512vl, which upstream's avx512 predicate names (faest.c:26-27).
 //
-// GODEBUG=cpu.avx512=off doesn't switch the tier off: it clears only x/sys's
+// GODEBUG=cpu.avx512=off doesn't switch a tier off: it clears only x/sys's
 // HasAVX512, and not the flags below, which x/sys has already set.
-func avx512() []feature {
+func avx512Base() []feature {
 	return []feature{
 		{isa: "AVX512F", option: "avx512f", has: &xcpu.X86.HasAVX512F},
 		{isa: "AVX512BW", option: "avx512bw", has: &xcpu.X86.HasAVX512BW},
 		{isa: "AVX512DQ", option: "avx512dq", has: &xcpu.X86.HasAVX512DQ},
 		{isa: "AVX512VL", option: "avx512vl", has: &xcpu.X86.HasAVX512VL},
+	}
+}
+
+// avx512Ext is faest_runtime_has_avx512vbmi, _avx512vbmi2, _vaes,
+// _vpclmulqdq and _gfni, which the avx512 tier needs on top of avx512Base.
+func avx512Ext() []feature {
+	return []feature{
 		{isa: "AVX512VBMI", option: "avx512vbmi", has: &xcpu.X86.HasAVX512VBMI},
 		{isa: "AVX512VBMI2", option: "avx512vbmi2", has: &xcpu.X86.HasAVX512VBMI2},
 		{isa: "VAES", option: "avx512vaes", has: &xcpu.X86.HasAVX512VAES},

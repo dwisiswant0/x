@@ -141,9 +141,10 @@ func TestPostProcess(t *testing.T) {
 }
 
 // TestUnitsUseTheirTiersPredicate checks that each generated file takes the
-// instruction sets of the predicate of the tier that owns it. An AVX-512
-// instruction in an aesni file would fault on a CPU that has AVX2 but not
-// AVX-512.
+// instruction sets of the predicate of the narrowest tier that uses it. An
+// AVX-512 instruction in an aesni file would fault on a CPU that has AVX2 but
+// not AVX-512, and a VAES instruction in a file that the aesni_avx512 tier
+// uses would fault on a CPU that has AVX-512 but not VAES.
 func TestUnitsUseTheirTiersPredicate(t *testing.T) {
 	t.Parallel()
 
@@ -157,7 +158,7 @@ func TestUnitsUseTheirTiersPredicate(t *testing.T) {
 		"internal/core/qs_amd64.s":              cpu.AESNI(),
 		"internal/core/qs_avx512_amd64.s":       cpu.AVX512(),
 		"internal/keccak/keccak_amd64.s":        cpu.AESNI(),
-		"internal/keccak/keccak_avx512_amd64.s": cpu.AVX512(),
+		"internal/keccak/keccak_avx512_amd64.s": cpu.AESNIAVX512(),
 	}
 
 	for name, file := range units {
@@ -179,6 +180,10 @@ func TestUnitsUseTheirTiersPredicate(t *testing.T) {
 
 	if slices.Contains(cpu.AESNI().ISAs(), "AVX512F") {
 		t.Errorf("cpu.AESNI().ISAs() allows AVX512F")
+	}
+
+	if slices.Contains(cpu.AESNIAVX512().ISAs(), "VAES") {
+		t.Errorf("cpu.AESNIAVX512().ISAs() allows VAES")
 	}
 }
 
