@@ -68,13 +68,40 @@ func avx512Scratch(p *params.Params) int {
 		scratchQS512, linalg.ScratchAVX512)
 }
 
+// aesniAVX512Kernels is the table of the aesni_avx512 tier: that of aesni,
+// with the Keccak kernels of the avx512 tier. libfaest builds the tier from
+// aesni.c with FAEST_AESNI_AVX512, which swaps in an AVX-512 Keccak and nothing
+// else (aesni.c:75-93). The Keccak file needs only AVX512F, so the tier runs on
+// a CPU that has the F, BW, DQ and VL of x86 && avx512 and no extension. It has
+// no variable-time kernel either.
+//
+//nolint:gochecknoglobals // the tier tables are read-only values, as upstream's vtables are
+var aesniAVX512Kernels = func() *kernels {
+	tbl := *aesniKernels
+	tbl.scratchNeed = aesniAVX512Scratch
+	tbl.absorb, tbl.permute = keccak.AbsorbAVX512, keccak.PermuteAVX512
+
+	return &tbl
+}()
+
+// aesniAVX512Scratch is the scratch that the kernels of the aesni_avx512 table
+// need, which covers those of aesni and the AVX-512 Keccak.
+func aesniAVX512Scratch(p *params.Params) int {
+	return max(aesniScratch(p), keccak.ScratchAVX512)
+}
+
 // archTiers lists the amd64 tiers in the order libfaest picks them
 // (faest.c:8-55). The avx512 tier is libfaest's x86 && avx512 && vbmi && vbmi2
-// && vaes && vpclmulqdq && gfni (faest.c:29-33), and the aesni tier is its
-// x86 && avx2 (faest.c:41-43).
+// && vaes && vpclmulqdq && gfni (faest.c:29-33), the aesni_avx512 tier is its
+// x86 && avx512 (faest.c:38-40), and the aesni tier is its x86 && avx2
+// (faest.c:41-43).
 //
 //nolint:gochecknoglobals // read-only, as the tier tables are
 var archTiers = []*Tier{
 	{Name: "avx512", usable: cpu.AVX512().Usable, sign: avx512Kernels, verify: avx512Kernels},
+	{
+		Name: "aesni_avx512", usable: cpu.AESNIAVX512().Usable,
+		sign: aesniAVX512Kernels, verify: aesniAVX512Kernels,
+	},
 	{Name: "aesni", usable: cpu.AESNI().Usable, sign: aesniKernels, verify: aesniKernels},
 }
