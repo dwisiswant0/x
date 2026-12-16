@@ -24,6 +24,327 @@ DATA faestPoly256x4<>+48(SB)/8, $0x0000000000000425
 DATA faestPoly256x4<>+56(SB)/8, $0x0000000000000000
 GLOBL faestPoly256x4<>(SB), RODATA|NOPTR, $64
 
+// func qsHorner128AVX512(pts *[4][32]byte, rows []byte, ell int, y *[4][32]byte, scratch []byte)
+// Requires: AVX, AVX512BW, AVX512F, AVX512VL, VPCLMULQDQ
+TEXT ·qsHorner128AVX512(SB), NOSPLIT, $0-72
+	MOVQ         scratch_base+48(FP), AX
+	MOVQ         pts+0(FP), CX
+	MOVQ         rows_base+8(FP), DX
+	MOVQ         ell+32(FP), BX
+	MOVQ         y+40(FP), SI
+	VMOVDQU64    (CX), X0
+	VINSERTI32X4 $0x01, 32(CX), Z0, Z0
+	VINSERTI32X4 $0x02, 64(CX), Z0, Z0
+	VINSERTI32X4 $0x03, 96(CX), Z0, Z0
+	VMOVDQU64    Z0, 288(AX)
+	VMOVDQU64    Z0, 1440(AX)
+	VPSHUFD      $0x4e, Z0, Z1
+	VPXORQ       Z1, Z0, Z1
+	VMOVDQU64    Z1, 1568(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z0, Z1
+	VPCLMULQDQ   $0x11, 1440(AX), Z0, Z4
+	VPSHUFD      $0x4e, Z0, Z5
+	VPXORQ       Z5, Z0, Z0
+	VPCLMULQDQ   $0x00, 1568(AX), Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VPXORQ       Z4, Z0, Z0
+	VPSLLDQ      $0x08, Z0, Z5
+	VPXORQ       Z5, Z1, Z1
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z4, Z0
+	VPCLMULQDQ   $0x00, faestPoly128x4<>+0(SB), Z0, Z4
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z0, Z0
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z0, Z5
+	VPSLLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z5, Z0
+	VPXORQ       Z4, Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VMOVDQU64    Z0, 416(AX)
+	VMOVDQU64    Z0, 1824(AX)
+	VPSHUFD      $0x4e, Z0, Z1
+	VPXORQ       Z1, Z0, Z1
+	VMOVDQU64    Z1, 1952(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z0, Z1
+	VPCLMULQDQ   $0x11, 1440(AX), Z0, Z4
+	VPSHUFD      $0x4e, Z0, Z5
+	VPXORQ       Z5, Z0, Z0
+	VPCLMULQDQ   $0x00, 1568(AX), Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VPXORQ       Z4, Z0, Z0
+	VPSLLDQ      $0x08, Z0, Z5
+	VPXORQ       Z5, Z1, Z1
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z4, Z0
+	VPCLMULQDQ   $0x00, faestPoly128x4<>+0(SB), Z0, Z4
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z0, Z0
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z0, Z5
+	VPSLLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z5, Z0
+	VPXORQ       Z4, Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VMOVDQU64    Z0, 544(AX)
+	VMOVDQU64    Z0, 2208(AX)
+	VPSHUFD      $0x4e, Z0, Z1
+	VPXORQ       Z1, Z0, Z1
+	VMOVDQU64    Z1, 2336(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z0, Z1
+	VPCLMULQDQ   $0x11, 1440(AX), Z0, Z4
+	VPSHUFD      $0x4e, Z0, Z5
+	VPXORQ       Z5, Z0, Z0
+	VPCLMULQDQ   $0x00, 1568(AX), Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VPXORQ       Z4, Z0, Z0
+	VPSLLDQ      $0x08, Z0, Z5
+	VPXORQ       Z5, Z1, Z1
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z4, Z0
+	VPCLMULQDQ   $0x00, faestPoly128x4<>+0(SB), Z0, Z4
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z0, Z0
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z0, Z5
+	VPSLLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z5, Z0
+	VPXORQ       Z4, Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VMOVDQU64    Z0, 672(AX)
+	VMOVDQU64    Z0, 2592(AX)
+	VPSHUFD      $0x4e, Z0, Z1
+	VPXORQ       Z1, Z0, Z1
+	VMOVDQU64    Z1, 2720(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z0, Z1
+	VPCLMULQDQ   $0x11, 1440(AX), Z0, Z4
+	VPSHUFD      $0x4e, Z0, Z5
+	VPXORQ       Z5, Z0, Z0
+	VPCLMULQDQ   $0x00, 1568(AX), Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VPXORQ       Z4, Z0, Z0
+	VPSLLDQ      $0x08, Z0, Z5
+	VPXORQ       Z5, Z1, Z1
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z4, Z0
+	VPCLMULQDQ   $0x00, faestPoly128x4<>+0(SB), Z0, Z4
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z0, Z0
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z0, Z5
+	VPSLLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z5, Z0
+	VPXORQ       Z4, Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VMOVDQU64    Z0, 800(AX)
+	VMOVDQU64    Z0, 2976(AX)
+	VPSHUFD      $0x4e, Z0, Z1
+	VPXORQ       Z1, Z0, Z1
+	VMOVDQU64    Z1, 3104(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z0, Z1
+	VPCLMULQDQ   $0x11, 1440(AX), Z0, Z4
+	VPSHUFD      $0x4e, Z0, Z5
+	VPXORQ       Z5, Z0, Z0
+	VPCLMULQDQ   $0x00, 1568(AX), Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VPXORQ       Z4, Z0, Z0
+	VPSLLDQ      $0x08, Z0, Z5
+	VPXORQ       Z5, Z1, Z1
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z4, Z0
+	VPCLMULQDQ   $0x00, faestPoly128x4<>+0(SB), Z0, Z4
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z0, Z0
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z0, Z5
+	VPSLLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z5, Z0
+	VPXORQ       Z4, Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VMOVDQU64    Z0, 928(AX)
+	VMOVDQU64    Z0, 3360(AX)
+	VPSHUFD      $0x4e, Z0, Z1
+	VPXORQ       Z1, Z0, Z1
+	VMOVDQU64    Z1, 3488(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z0, Z1
+	VPCLMULQDQ   $0x11, 1440(AX), Z0, Z4
+	VPSHUFD      $0x4e, Z0, Z5
+	VPXORQ       Z5, Z0, Z0
+	VPCLMULQDQ   $0x00, 1568(AX), Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VPXORQ       Z4, Z0, Z0
+	VPSLLDQ      $0x08, Z0, Z5
+	VPXORQ       Z5, Z1, Z1
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z4, Z0
+	VPCLMULQDQ   $0x00, faestPoly128x4<>+0(SB), Z0, Z4
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z0, Z0
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z0, Z5
+	VPSLLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z5, Z0
+	VPXORQ       Z4, Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VMOVDQU64    Z0, 1056(AX)
+	VMOVDQU64    Z0, 3744(AX)
+	VPSHUFD      $0x4e, Z0, Z1
+	VPXORQ       Z1, Z0, Z1
+	VMOVDQU64    Z1, 3872(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z0, Z1
+	VPCLMULQDQ   $0x11, 1440(AX), Z0, Z4
+	VPSHUFD      $0x4e, Z0, Z5
+	VPXORQ       Z5, Z0, Z0
+	VPCLMULQDQ   $0x00, 1568(AX), Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VPXORQ       Z4, Z0, Z0
+	VPSLLDQ      $0x08, Z0, Z5
+	VPXORQ       Z5, Z1, Z1
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z4, Z0
+	VPCLMULQDQ   $0x00, faestPoly128x4<>+0(SB), Z0, Z4
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z0, Z0
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z0, Z5
+	VPSLLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z5, Z0
+	VPXORQ       Z4, Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VMOVDQU64    Z0, 4128(AX)
+	VPSHUFD      $0x4e, Z0, Z1
+	VPXORQ       Z1, Z0, Z0
+	VMOVDQU64    Z0, 4256(AX)
+	MOVQ         BX, CX
+	SHRQ         $0x03, CX
+	ANDQ         $+7, BX
+	VPXORQ       Z2, Z2, Z2
+	MOVQ         CX, CX
+	TESTQ        CX, CX
+
+	JZ qsHorner128AVX512_noblocks1 // public: the number of blocks is public
+
+qsHorner128AVX512_block2:
+	VPCLMULQDQ      $0x00, 4128(AX), Z2, Z0
+	VPCLMULQDQ      $0x11, 4128(AX), Z2, Z1
+	VPSHUFD         $0x4e, Z2, Z4
+	VPXORQ          Z4, Z2, Z2
+	VPCLMULQDQ      $0x00, 4256(AX), Z2, Z2
+	VBROADCASTI32X4 (DX), Z4
+	VPCLMULQDQ      $0x00, 3744(AX), Z4, Z5
+	VPXORQ          Z5, Z0, Z0
+	VPCLMULQDQ      $0x11, 3744(AX), Z4, Z5
+	VPXORQ          Z5, Z1, Z1
+	VPSHUFD         $0x4e, Z4, Z5
+	VPXORQ          Z5, Z4, Z4
+	VPCLMULQDQ      $0x00, 3872(AX), Z4, Z4
+	VPXORQ          Z4, Z2, Z2
+	VBROADCASTI32X4 16(DX), Z4
+	VPCLMULQDQ      $0x00, 3360(AX), Z4, Z5
+	VPXORQ          Z5, Z0, Z0
+	VPCLMULQDQ      $0x11, 3360(AX), Z4, Z5
+	VPXORQ          Z5, Z1, Z1
+	VPSHUFD         $0x4e, Z4, Z5
+	VPXORQ          Z5, Z4, Z4
+	VPCLMULQDQ      $0x00, 3488(AX), Z4, Z4
+	VPXORQ          Z4, Z2, Z2
+	VBROADCASTI32X4 32(DX), Z4
+	VPCLMULQDQ      $0x00, 2976(AX), Z4, Z5
+	VPXORQ          Z5, Z0, Z0
+	VPCLMULQDQ      $0x11, 2976(AX), Z4, Z5
+	VPXORQ          Z5, Z1, Z1
+	VPSHUFD         $0x4e, Z4, Z5
+	VPXORQ          Z5, Z4, Z4
+	VPCLMULQDQ      $0x00, 3104(AX), Z4, Z4
+	VPXORQ          Z4, Z2, Z2
+	VBROADCASTI32X4 48(DX), Z4
+	VPCLMULQDQ      $0x00, 2592(AX), Z4, Z5
+	VPXORQ          Z5, Z0, Z0
+	VPCLMULQDQ      $0x11, 2592(AX), Z4, Z5
+	VPXORQ          Z5, Z1, Z1
+	VPSHUFD         $0x4e, Z4, Z5
+	VPXORQ          Z5, Z4, Z4
+	VPCLMULQDQ      $0x00, 2720(AX), Z4, Z4
+	VPXORQ          Z4, Z2, Z2
+	VBROADCASTI32X4 64(DX), Z4
+	VPCLMULQDQ      $0x00, 2208(AX), Z4, Z5
+	VPXORQ          Z5, Z0, Z0
+	VPCLMULQDQ      $0x11, 2208(AX), Z4, Z5
+	VPXORQ          Z5, Z1, Z1
+	VPSHUFD         $0x4e, Z4, Z5
+	VPXORQ          Z5, Z4, Z4
+	VPCLMULQDQ      $0x00, 2336(AX), Z4, Z4
+	VPXORQ          Z4, Z2, Z2
+	VBROADCASTI32X4 80(DX), Z4
+	VPCLMULQDQ      $0x00, 1824(AX), Z4, Z5
+	VPXORQ          Z5, Z0, Z0
+	VPCLMULQDQ      $0x11, 1824(AX), Z4, Z5
+	VPXORQ          Z5, Z1, Z1
+	VPSHUFD         $0x4e, Z4, Z5
+	VPXORQ          Z5, Z4, Z4
+	VPCLMULQDQ      $0x00, 1952(AX), Z4, Z4
+	VPXORQ          Z4, Z2, Z2
+	VBROADCASTI32X4 96(DX), Z4
+	VPCLMULQDQ      $0x00, 1440(AX), Z4, Z5
+	VPXORQ          Z5, Z0, Z0
+	VPCLMULQDQ      $0x11, 1440(AX), Z4, Z5
+	VPXORQ          Z5, Z1, Z1
+	VPSHUFD         $0x4e, Z4, Z5
+	VPXORQ          Z5, Z4, Z4
+	VPCLMULQDQ      $0x00, 1568(AX), Z4, Z4
+	VPXORQ          Z4, Z2, Z2
+	VPXORQ          Z0, Z2, Z2
+	VPXORQ          Z1, Z2, Z2
+	VPSLLDQ         $0x08, Z2, Z4
+	VPXORQ          Z4, Z0, Z0
+	VPSRLDQ         $0x08, Z2, Z2
+	VPXORQ          Z2, Z1, Z1
+	VPCLMULQDQ      $0x00, faestPoly128x4<>+0(SB), Z1, Z2
+	VPCLMULQDQ      $0x01, faestPoly128x4<>+0(SB), Z1, Z1
+	VPCLMULQDQ      $0x01, faestPoly128x4<>+0(SB), Z1, Z4
+	VPSLLDQ         $0x08, Z1, Z1
+	VPXORQ          Z1, Z4, Z1
+	VPXORQ          Z2, Z1, Z1
+	VPXORQ          Z0, Z1, Z1
+	VBROADCASTI32X4 112(DX), Z0
+	VPXORQ          Z0, Z1, Z0
+	ADDQ            $+128, DX
+	VMOVDQA64       Z0, Z2
+	DECQ            CX
+
+	JNZ qsHorner128AVX512_block2 // public: the number of blocks is public
+
+qsHorner128AVX512_noblocks1:
+	MOVQ  BX, CX
+	TESTQ CX, CX
+
+	JZ qsHorner128AVX512_norest3 // public: the number of coefficients is public
+
+qsHorner128AVX512_rest4:
+	VMOVDQU64  (DX), X3
+	ADDQ       $+16, DX
+	VPCLMULQDQ $0x00, 1440(AX), Z2, Z0
+	VPCLMULQDQ $0x11, 1440(AX), Z2, Z1
+	VPSHUFD    $0x4e, Z2, Z4
+	VPXORQ     Z4, Z2, Z2
+	VPCLMULQDQ $0x00, 1568(AX), Z2, Z2
+	VPXORQ     Z0, Z2, Z2
+	VPXORQ     Z1, Z2, Z2
+	VPSLLDQ    $0x08, Z2, Z4
+	VPXORQ     Z4, Z0, Z0
+	VPSRLDQ    $0x08, Z2, Z2
+	VPXORQ     Z2, Z1, Z1
+	VPCLMULQDQ $0x00, faestPoly128x4<>+0(SB), Z1, Z2
+	VPCLMULQDQ $0x01, faestPoly128x4<>+0(SB), Z1, Z1
+	VPCLMULQDQ $0x01, faestPoly128x4<>+0(SB), Z1, Z4
+	VPSLLDQ    $0x08, Z1, Z1
+	VPXORQ     Z1, Z4, Z1
+	VPXORQ     Z2, Z1, Z1
+	VPXORQ     Z0, Z1, Z1
+	VSHUFI64X2 $0x00, Z3, Z3, Z0
+	VPXORQ     Z0, Z1, Z0
+	VMOVDQA64  Z0, Z2
+	DECQ       CX
+
+	JNZ qsHorner128AVX512_rest4 // public: the number of coefficients is public
+
+qsHorner128AVX512_norest3:
+	VMOVDQU64     X2, (SI)
+	VEXTRACTI32X4 $0x01, Z2, X0
+	VMOVDQU64     X0, 32(SI)
+	VEXTRACTI32X4 $0x02, Z2, X0
+	VMOVDQU64     X0, 64(SI)
+	VEXTRACTI32X4 $0x03, Z2, X0
+	VMOVDQU64     X0, 96(SI)
+	VZEROUPPER
+	RET
+
 // func qsSboxFwd128PAVX512(s *qsState, bytes *qsByte, widx *[32][4]uint16, n int, c *[17][4]uint64, conj *[8][8][4]uint64, pair *[4][8][4]uint64, scratch []byte)
 // Requires: AVX, AVX2, AVX512BW, AVX512F, AVX512VL, VPCLMULQDQ
 TEXT ·qsSboxFwd128PAVX512(SB), NOSPLIT, $0-80
@@ -7524,6 +7845,716 @@ qsSboxInv128VAVX512_loop:
 	VMOVDQU64     12800(CX), X1
 	VPXORQ        X1, X0, X0
 	VMOVDQU64     X0, 12800(CX)
+	VZEROUPPER
+	RET
+
+// func qsHorner192AVX512(pts *[4][32]byte, rows []byte, ell int, y *[4][32]byte, scratch []byte)
+// Requires: AVX, AVX512BW, AVX512F, AVX512VL, VPCLMULQDQ
+TEXT ·qsHorner192AVX512(SB), NOSPLIT, $0-72
+	MOVQ         scratch_base+48(FP), AX
+	MOVQ         pts+0(FP), CX
+	MOVQ         rows_base+8(FP), DX
+	MOVQ         ell+32(FP), BX
+	MOVQ         y+40(FP), SI
+	VMOVDQU64    (CX), X0
+	VINSERTI32X4 $0x01, 32(CX), Z0, Z0
+	VINSERTI32X4 $0x02, 64(CX), Z0, Z0
+	VINSERTI32X4 $0x03, 96(CX), Z0, Z0
+	VMOVDQU64    8(CX), X1
+	VINSERTI32X4 $0x01, 40(CX), Z1, Z1
+	VINSERTI32X4 $0x02, 72(CX), Z1, Z1
+	VINSERTI32X4 $0x03, 104(CX), Z1, Z1
+	VPSRLDQ      $0x08, Z1, Z1
+	VMOVDQU64    Z0, 288(AX)
+	VMOVDQU64    Z1, 352(AX)
+	VMOVDQU64    Z0, 1440(AX)
+	VPSHUFD      $0x4e, Z0, Z6
+	VPXORQ       Z6, Z0, Z6
+	VMOVDQU64    Z6, 1568(AX)
+	VPXORQ       Z1, Z0, Z6
+	VMOVDQU64    Z1, 1504(AX)
+	VPSHUFD      $0x4e, Z1, Z7
+	VPXORQ       Z7, Z1, Z7
+	VMOVDQU64    Z7, 1632(AX)
+	VMOVDQU64    Z6, 1696(AX)
+	VPSHUFD      $0x4e, Z6, Z7
+	VPXORQ       Z7, Z6, Z6
+	VMOVDQU64    Z6, 1760(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z0, Z6
+	VPCLMULQDQ   $0x11, 1440(AX), Z0, Z7
+	VPSHUFD      $0x4e, Z0, Z8
+	VPXORQ       Z8, Z0, Z8
+	VPCLMULQDQ   $0x00, 1568(AX), Z8, Z8
+	VPXORQ       Z1, Z0, Z0
+	VPCLMULQDQ   $0x00, 1504(AX), Z1, Z1
+	VPCLMULQDQ   $0x00, 1696(AX), Z0, Z9
+	VPCLMULQDQ   $0x11, 1696(AX), Z0, Z10
+	VPSHUFD      $0x4e, Z0, Z11
+	VPXORQ       Z11, Z0, Z0
+	VPCLMULQDQ   $0x00, 1760(AX), Z0, Z0
+	VPXORQ       Z6, Z8, Z8
+	VPXORQ       Z7, Z8, Z8
+	VPSLLDQ      $0x08, Z8, Z11
+	VPXORQ       Z11, Z6, Z6
+	VPSRLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z9, Z0, Z0
+	VPXORQ       Z10, Z0, Z0
+	VPSLLDQ      $0x08, Z0, Z8
+	VPXORQ       Z8, Z9, Z8
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z10, Z0
+	VPXORQ       Z6, Z8, Z8
+	VPXORQ       Z1, Z8, Z8
+	VPXORQ       Z7, Z0, Z0
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z1, Z0, Z0
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z0, Z1
+	VPXORQ       Z1, Z7, Z7
+	VPCLMULQDQ   $0x00, faestPoly128x4<>+0(SB), Z0, Z0
+	VPSLLDQ      $0x08, Z0, Z1
+	VPXORQ       Z1, Z6, Z6
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z7, Z7
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z7, Z0
+	VPXORQ       Z0, Z6, Z6
+	VPSLLDQ      $0x08, Z7, Z0
+	VPSRLDQ      $0x08, Z0, Z0
+	VMOVDQU64    Z6, 416(AX)
+	VMOVDQU64    Z0, 480(AX)
+	VMOVDQU64    Z6, 1824(AX)
+	VPSHUFD      $0x4e, Z6, Z1
+	VPXORQ       Z1, Z6, Z1
+	VMOVDQU64    Z1, 1952(AX)
+	VPXORQ       Z0, Z6, Z1
+	VMOVDQU64    Z0, 1888(AX)
+	VPSHUFD      $0x4e, Z0, Z7
+	VPXORQ       Z7, Z0, Z7
+	VMOVDQU64    Z7, 2016(AX)
+	VMOVDQU64    Z1, 2080(AX)
+	VPSHUFD      $0x4e, Z1, Z7
+	VPXORQ       Z7, Z1, Z1
+	VMOVDQU64    Z1, 2144(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z6, Z1
+	VPCLMULQDQ   $0x11, 1440(AX), Z6, Z7
+	VPSHUFD      $0x4e, Z6, Z8
+	VPXORQ       Z8, Z6, Z8
+	VPCLMULQDQ   $0x00, 1568(AX), Z8, Z8
+	VPXORQ       Z0, Z6, Z6
+	VPCLMULQDQ   $0x00, 1504(AX), Z0, Z0
+	VPCLMULQDQ   $0x00, 1696(AX), Z6, Z9
+	VPCLMULQDQ   $0x11, 1696(AX), Z6, Z10
+	VPSHUFD      $0x4e, Z6, Z11
+	VPXORQ       Z11, Z6, Z6
+	VPCLMULQDQ   $0x00, 1760(AX), Z6, Z6
+	VPXORQ       Z1, Z8, Z8
+	VPXORQ       Z7, Z8, Z8
+	VPSLLDQ      $0x08, Z8, Z11
+	VPXORQ       Z11, Z1, Z1
+	VPSRLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z9, Z6, Z6
+	VPXORQ       Z10, Z6, Z6
+	VPSLLDQ      $0x08, Z6, Z8
+	VPXORQ       Z8, Z9, Z8
+	VPSRLDQ      $0x08, Z6, Z6
+	VPXORQ       Z6, Z10, Z6
+	VPXORQ       Z1, Z8, Z8
+	VPXORQ       Z0, Z8, Z8
+	VPXORQ       Z7, Z6, Z6
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z0, Z6, Z6
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z6, Z0
+	VPXORQ       Z0, Z7, Z7
+	VPCLMULQDQ   $0x00, faestPoly128x4<>+0(SB), Z6, Z0
+	VPSLLDQ      $0x08, Z0, Z6
+	VPXORQ       Z6, Z1, Z1
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z7, Z7
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z7, Z0
+	VPXORQ       Z0, Z1, Z1
+	VPSLLDQ      $0x08, Z7, Z0
+	VPSRLDQ      $0x08, Z0, Z0
+	VMOVDQU64    Z1, 544(AX)
+	VMOVDQU64    Z0, 608(AX)
+	VMOVDQU64    Z1, 2208(AX)
+	VPSHUFD      $0x4e, Z1, Z6
+	VPXORQ       Z6, Z1, Z6
+	VMOVDQU64    Z6, 2336(AX)
+	VPXORQ       Z0, Z1, Z6
+	VMOVDQU64    Z0, 2272(AX)
+	VPSHUFD      $0x4e, Z0, Z7
+	VPXORQ       Z7, Z0, Z7
+	VMOVDQU64    Z7, 2400(AX)
+	VMOVDQU64    Z6, 2464(AX)
+	VPSHUFD      $0x4e, Z6, Z7
+	VPXORQ       Z7, Z6, Z6
+	VMOVDQU64    Z6, 2528(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z1, Z6
+	VPCLMULQDQ   $0x11, 1440(AX), Z1, Z7
+	VPSHUFD      $0x4e, Z1, Z8
+	VPXORQ       Z8, Z1, Z8
+	VPCLMULQDQ   $0x00, 1568(AX), Z8, Z8
+	VPXORQ       Z0, Z1, Z1
+	VPCLMULQDQ   $0x00, 1504(AX), Z0, Z0
+	VPCLMULQDQ   $0x00, 1696(AX), Z1, Z9
+	VPCLMULQDQ   $0x11, 1696(AX), Z1, Z10
+	VPSHUFD      $0x4e, Z1, Z11
+	VPXORQ       Z11, Z1, Z1
+	VPCLMULQDQ   $0x00, 1760(AX), Z1, Z1
+	VPXORQ       Z6, Z8, Z8
+	VPXORQ       Z7, Z8, Z8
+	VPSLLDQ      $0x08, Z8, Z11
+	VPXORQ       Z11, Z6, Z6
+	VPSRLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z9, Z1, Z1
+	VPXORQ       Z10, Z1, Z1
+	VPSLLDQ      $0x08, Z1, Z8
+	VPXORQ       Z8, Z9, Z8
+	VPSRLDQ      $0x08, Z1, Z1
+	VPXORQ       Z1, Z10, Z1
+	VPXORQ       Z6, Z8, Z8
+	VPXORQ       Z0, Z8, Z8
+	VPXORQ       Z7, Z1, Z1
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z0, Z1, Z1
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z1, Z0
+	VPXORQ       Z0, Z7, Z7
+	VPCLMULQDQ   $0x00, faestPoly128x4<>+0(SB), Z1, Z0
+	VPSLLDQ      $0x08, Z0, Z1
+	VPXORQ       Z1, Z6, Z6
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z7, Z7
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z7, Z0
+	VPXORQ       Z0, Z6, Z6
+	VPSLLDQ      $0x08, Z7, Z0
+	VPSRLDQ      $0x08, Z0, Z0
+	VMOVDQU64    Z6, 672(AX)
+	VMOVDQU64    Z0, 736(AX)
+	VMOVDQU64    Z6, 2592(AX)
+	VPSHUFD      $0x4e, Z6, Z1
+	VPXORQ       Z1, Z6, Z1
+	VMOVDQU64    Z1, 2720(AX)
+	VPXORQ       Z0, Z6, Z1
+	VMOVDQU64    Z0, 2656(AX)
+	VPSHUFD      $0x4e, Z0, Z7
+	VPXORQ       Z7, Z0, Z7
+	VMOVDQU64    Z7, 2784(AX)
+	VMOVDQU64    Z1, 2848(AX)
+	VPSHUFD      $0x4e, Z1, Z7
+	VPXORQ       Z7, Z1, Z1
+	VMOVDQU64    Z1, 2912(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z6, Z1
+	VPCLMULQDQ   $0x11, 1440(AX), Z6, Z7
+	VPSHUFD      $0x4e, Z6, Z8
+	VPXORQ       Z8, Z6, Z8
+	VPCLMULQDQ   $0x00, 1568(AX), Z8, Z8
+	VPXORQ       Z0, Z6, Z6
+	VPCLMULQDQ   $0x00, 1504(AX), Z0, Z0
+	VPCLMULQDQ   $0x00, 1696(AX), Z6, Z9
+	VPCLMULQDQ   $0x11, 1696(AX), Z6, Z10
+	VPSHUFD      $0x4e, Z6, Z11
+	VPXORQ       Z11, Z6, Z6
+	VPCLMULQDQ   $0x00, 1760(AX), Z6, Z6
+	VPXORQ       Z1, Z8, Z8
+	VPXORQ       Z7, Z8, Z8
+	VPSLLDQ      $0x08, Z8, Z11
+	VPXORQ       Z11, Z1, Z1
+	VPSRLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z9, Z6, Z6
+	VPXORQ       Z10, Z6, Z6
+	VPSLLDQ      $0x08, Z6, Z8
+	VPXORQ       Z8, Z9, Z8
+	VPSRLDQ      $0x08, Z6, Z6
+	VPXORQ       Z6, Z10, Z6
+	VPXORQ       Z1, Z8, Z8
+	VPXORQ       Z0, Z8, Z8
+	VPXORQ       Z7, Z6, Z6
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z0, Z6, Z6
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z6, Z0
+	VPXORQ       Z0, Z7, Z7
+	VPCLMULQDQ   $0x00, faestPoly128x4<>+0(SB), Z6, Z0
+	VPSLLDQ      $0x08, Z0, Z6
+	VPXORQ       Z6, Z1, Z1
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z7, Z7
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z7, Z0
+	VPXORQ       Z0, Z1, Z1
+	VPSLLDQ      $0x08, Z7, Z0
+	VPSRLDQ      $0x08, Z0, Z0
+	VMOVDQU64    Z1, 800(AX)
+	VMOVDQU64    Z0, 864(AX)
+	VMOVDQU64    Z1, 2976(AX)
+	VPSHUFD      $0x4e, Z1, Z6
+	VPXORQ       Z6, Z1, Z6
+	VMOVDQU64    Z6, 3104(AX)
+	VPXORQ       Z0, Z1, Z6
+	VMOVDQU64    Z0, 3040(AX)
+	VPSHUFD      $0x4e, Z0, Z7
+	VPXORQ       Z7, Z0, Z7
+	VMOVDQU64    Z7, 3168(AX)
+	VMOVDQU64    Z6, 3232(AX)
+	VPSHUFD      $0x4e, Z6, Z7
+	VPXORQ       Z7, Z6, Z6
+	VMOVDQU64    Z6, 3296(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z1, Z6
+	VPCLMULQDQ   $0x11, 1440(AX), Z1, Z7
+	VPSHUFD      $0x4e, Z1, Z8
+	VPXORQ       Z8, Z1, Z8
+	VPCLMULQDQ   $0x00, 1568(AX), Z8, Z8
+	VPXORQ       Z0, Z1, Z1
+	VPCLMULQDQ   $0x00, 1504(AX), Z0, Z0
+	VPCLMULQDQ   $0x00, 1696(AX), Z1, Z9
+	VPCLMULQDQ   $0x11, 1696(AX), Z1, Z10
+	VPSHUFD      $0x4e, Z1, Z11
+	VPXORQ       Z11, Z1, Z1
+	VPCLMULQDQ   $0x00, 1760(AX), Z1, Z1
+	VPXORQ       Z6, Z8, Z8
+	VPXORQ       Z7, Z8, Z8
+	VPSLLDQ      $0x08, Z8, Z11
+	VPXORQ       Z11, Z6, Z6
+	VPSRLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z9, Z1, Z1
+	VPXORQ       Z10, Z1, Z1
+	VPSLLDQ      $0x08, Z1, Z8
+	VPXORQ       Z8, Z9, Z8
+	VPSRLDQ      $0x08, Z1, Z1
+	VPXORQ       Z1, Z10, Z1
+	VPXORQ       Z6, Z8, Z8
+	VPXORQ       Z0, Z8, Z8
+	VPXORQ       Z7, Z1, Z1
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z0, Z1, Z1
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z1, Z0
+	VPXORQ       Z0, Z7, Z7
+	VPCLMULQDQ   $0x00, faestPoly128x4<>+0(SB), Z1, Z0
+	VPSLLDQ      $0x08, Z0, Z1
+	VPXORQ       Z1, Z6, Z6
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z7, Z7
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z7, Z0
+	VPXORQ       Z0, Z6, Z6
+	VPSLLDQ      $0x08, Z7, Z0
+	VPSRLDQ      $0x08, Z0, Z0
+	VMOVDQU64    Z6, 928(AX)
+	VMOVDQU64    Z0, 992(AX)
+	VMOVDQU64    Z6, 3360(AX)
+	VPSHUFD      $0x4e, Z6, Z1
+	VPXORQ       Z1, Z6, Z1
+	VMOVDQU64    Z1, 3488(AX)
+	VPXORQ       Z0, Z6, Z1
+	VMOVDQU64    Z0, 3424(AX)
+	VPSHUFD      $0x4e, Z0, Z7
+	VPXORQ       Z7, Z0, Z7
+	VMOVDQU64    Z7, 3552(AX)
+	VMOVDQU64    Z1, 3616(AX)
+	VPSHUFD      $0x4e, Z1, Z7
+	VPXORQ       Z7, Z1, Z1
+	VMOVDQU64    Z1, 3680(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z6, Z1
+	VPCLMULQDQ   $0x11, 1440(AX), Z6, Z7
+	VPSHUFD      $0x4e, Z6, Z8
+	VPXORQ       Z8, Z6, Z8
+	VPCLMULQDQ   $0x00, 1568(AX), Z8, Z8
+	VPXORQ       Z0, Z6, Z6
+	VPCLMULQDQ   $0x00, 1504(AX), Z0, Z0
+	VPCLMULQDQ   $0x00, 1696(AX), Z6, Z9
+	VPCLMULQDQ   $0x11, 1696(AX), Z6, Z10
+	VPSHUFD      $0x4e, Z6, Z11
+	VPXORQ       Z11, Z6, Z6
+	VPCLMULQDQ   $0x00, 1760(AX), Z6, Z6
+	VPXORQ       Z1, Z8, Z8
+	VPXORQ       Z7, Z8, Z8
+	VPSLLDQ      $0x08, Z8, Z11
+	VPXORQ       Z11, Z1, Z1
+	VPSRLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z9, Z6, Z6
+	VPXORQ       Z10, Z6, Z6
+	VPSLLDQ      $0x08, Z6, Z8
+	VPXORQ       Z8, Z9, Z8
+	VPSRLDQ      $0x08, Z6, Z6
+	VPXORQ       Z6, Z10, Z6
+	VPXORQ       Z1, Z8, Z8
+	VPXORQ       Z0, Z8, Z8
+	VPXORQ       Z7, Z6, Z6
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z0, Z6, Z6
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z6, Z0
+	VPXORQ       Z0, Z7, Z7
+	VPCLMULQDQ   $0x00, faestPoly128x4<>+0(SB), Z6, Z0
+	VPSLLDQ      $0x08, Z0, Z6
+	VPXORQ       Z6, Z1, Z1
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z7, Z7
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z7, Z0
+	VPXORQ       Z0, Z1, Z1
+	VPSLLDQ      $0x08, Z7, Z0
+	VPSRLDQ      $0x08, Z0, Z0
+	VMOVDQU64    Z1, 1056(AX)
+	VMOVDQU64    Z0, 1120(AX)
+	VMOVDQU64    Z1, 3744(AX)
+	VPSHUFD      $0x4e, Z1, Z6
+	VPXORQ       Z6, Z1, Z6
+	VMOVDQU64    Z6, 3872(AX)
+	VPXORQ       Z0, Z1, Z6
+	VMOVDQU64    Z0, 3808(AX)
+	VPSHUFD      $0x4e, Z0, Z7
+	VPXORQ       Z7, Z0, Z7
+	VMOVDQU64    Z7, 3936(AX)
+	VMOVDQU64    Z6, 4000(AX)
+	VPSHUFD      $0x4e, Z6, Z7
+	VPXORQ       Z7, Z6, Z6
+	VMOVDQU64    Z6, 4064(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z1, Z6
+	VPCLMULQDQ   $0x11, 1440(AX), Z1, Z7
+	VPSHUFD      $0x4e, Z1, Z8
+	VPXORQ       Z8, Z1, Z8
+	VPCLMULQDQ   $0x00, 1568(AX), Z8, Z8
+	VPXORQ       Z0, Z1, Z1
+	VPCLMULQDQ   $0x00, 1504(AX), Z0, Z0
+	VPCLMULQDQ   $0x00, 1696(AX), Z1, Z9
+	VPCLMULQDQ   $0x11, 1696(AX), Z1, Z10
+	VPSHUFD      $0x4e, Z1, Z11
+	VPXORQ       Z11, Z1, Z1
+	VPCLMULQDQ   $0x00, 1760(AX), Z1, Z1
+	VPXORQ       Z6, Z8, Z8
+	VPXORQ       Z7, Z8, Z8
+	VPSLLDQ      $0x08, Z8, Z11
+	VPXORQ       Z11, Z6, Z6
+	VPSRLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z9, Z1, Z1
+	VPXORQ       Z10, Z1, Z1
+	VPSLLDQ      $0x08, Z1, Z8
+	VPXORQ       Z8, Z9, Z8
+	VPSRLDQ      $0x08, Z1, Z1
+	VPXORQ       Z1, Z10, Z1
+	VPXORQ       Z6, Z8, Z8
+	VPXORQ       Z0, Z8, Z8
+	VPXORQ       Z7, Z1, Z1
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z0, Z1, Z1
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z1, Z0
+	VPXORQ       Z0, Z7, Z7
+	VPCLMULQDQ   $0x00, faestPoly128x4<>+0(SB), Z1, Z0
+	VPSLLDQ      $0x08, Z0, Z1
+	VPXORQ       Z1, Z6, Z6
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z7, Z7
+	VPCLMULQDQ   $0x01, faestPoly128x4<>+0(SB), Z7, Z0
+	VPXORQ       Z0, Z6, Z6
+	VPSLLDQ      $0x08, Z7, Z0
+	VPSRLDQ      $0x08, Z0, Z0
+	VMOVDQU64    Z6, 4128(AX)
+	VPSHUFD      $0x4e, Z6, Z1
+	VPXORQ       Z1, Z6, Z1
+	VMOVDQU64    Z1, 4256(AX)
+	VPXORQ       Z0, Z6, Z1
+	VMOVDQU64    Z0, 4192(AX)
+	VPSHUFD      $0x4e, Z0, Z6
+	VPXORQ       Z6, Z0, Z0
+	VMOVDQU64    Z0, 4320(AX)
+	VMOVDQU64    Z1, 4384(AX)
+	VPSHUFD      $0x4e, Z1, Z0
+	VPXORQ       Z0, Z1, Z0
+	VMOVDQU64    Z0, 4448(AX)
+	MOVQ         BX, CX
+	SHRQ         $0x03, CX
+	ANDQ         $+7, BX
+	VPXORQ       Z2, Z2, Z2
+	VPXORQ       Z3, Z3, Z3
+	MOVQ         CX, CX
+	TESTQ        CX, CX
+
+	JZ qsHorner192AVX512_noblocks1 // public: the number of blocks is public
+
+qsHorner192AVX512_block2:
+	VPCLMULQDQ      $0x00, 4128(AX), Z2, Z0
+	VPCLMULQDQ      $0x11, 4128(AX), Z2, Z1
+	VPSHUFD         $0x4e, Z2, Z6
+	VPXORQ          Z6, Z2, Z6
+	VPCLMULQDQ      $0x00, 4256(AX), Z6, Z6
+	VPXORQ          Z3, Z2, Z2
+	VPCLMULQDQ      $0x00, 4192(AX), Z3, Z3
+	VPCLMULQDQ      $0x00, 4384(AX), Z2, Z7
+	VPCLMULQDQ      $0x11, 4384(AX), Z2, Z8
+	VPSHUFD         $0x4e, Z2, Z9
+	VPXORQ          Z9, Z2, Z2
+	VPCLMULQDQ      $0x00, 4448(AX), Z2, Z2
+	VBROADCASTI32X4 (DX), Z9
+	VBROADCASTI32X4 8(DX), Z10
+	VPSRLDQ         $0x08, Z10, Z10
+	VPCLMULQDQ      $0x00, 3744(AX), Z9, Z11
+	VPXORQ          Z11, Z0, Z0
+	VPCLMULQDQ      $0x11, 3744(AX), Z9, Z11
+	VPXORQ          Z11, Z1, Z1
+	VPSHUFD         $0x4e, Z9, Z11
+	VPXORQ          Z11, Z9, Z11
+	VPCLMULQDQ      $0x00, 3872(AX), Z11, Z11
+	VPXORQ          Z11, Z6, Z6
+	VPXORQ          Z10, Z9, Z9
+	VPCLMULQDQ      $0x00, 3808(AX), Z10, Z10
+	VPXORQ          Z10, Z3, Z3
+	VPCLMULQDQ      $0x00, 4000(AX), Z9, Z10
+	VPXORQ          Z10, Z7, Z7
+	VPCLMULQDQ      $0x11, 4000(AX), Z9, Z10
+	VPXORQ          Z10, Z8, Z8
+	VPSHUFD         $0x4e, Z9, Z10
+	VPXORQ          Z10, Z9, Z9
+	VPCLMULQDQ      $0x00, 4064(AX), Z9, Z9
+	VPXORQ          Z9, Z2, Z2
+	VBROADCASTI32X4 24(DX), Z9
+	VBROADCASTI32X4 32(DX), Z10
+	VPSRLDQ         $0x08, Z10, Z10
+	VPCLMULQDQ      $0x00, 3360(AX), Z9, Z11
+	VPXORQ          Z11, Z0, Z0
+	VPCLMULQDQ      $0x11, 3360(AX), Z9, Z11
+	VPXORQ          Z11, Z1, Z1
+	VPSHUFD         $0x4e, Z9, Z11
+	VPXORQ          Z11, Z9, Z11
+	VPCLMULQDQ      $0x00, 3488(AX), Z11, Z11
+	VPXORQ          Z11, Z6, Z6
+	VPXORQ          Z10, Z9, Z9
+	VPCLMULQDQ      $0x00, 3424(AX), Z10, Z10
+	VPXORQ          Z10, Z3, Z3
+	VPCLMULQDQ      $0x00, 3616(AX), Z9, Z10
+	VPXORQ          Z10, Z7, Z7
+	VPCLMULQDQ      $0x11, 3616(AX), Z9, Z10
+	VPXORQ          Z10, Z8, Z8
+	VPSHUFD         $0x4e, Z9, Z10
+	VPXORQ          Z10, Z9, Z9
+	VPCLMULQDQ      $0x00, 3680(AX), Z9, Z9
+	VPXORQ          Z9, Z2, Z2
+	VBROADCASTI32X4 48(DX), Z9
+	VBROADCASTI32X4 56(DX), Z10
+	VPSRLDQ         $0x08, Z10, Z10
+	VPCLMULQDQ      $0x00, 2976(AX), Z9, Z11
+	VPXORQ          Z11, Z0, Z0
+	VPCLMULQDQ      $0x11, 2976(AX), Z9, Z11
+	VPXORQ          Z11, Z1, Z1
+	VPSHUFD         $0x4e, Z9, Z11
+	VPXORQ          Z11, Z9, Z11
+	VPCLMULQDQ      $0x00, 3104(AX), Z11, Z11
+	VPXORQ          Z11, Z6, Z6
+	VPXORQ          Z10, Z9, Z9
+	VPCLMULQDQ      $0x00, 3040(AX), Z10, Z10
+	VPXORQ          Z10, Z3, Z3
+	VPCLMULQDQ      $0x00, 3232(AX), Z9, Z10
+	VPXORQ          Z10, Z7, Z7
+	VPCLMULQDQ      $0x11, 3232(AX), Z9, Z10
+	VPXORQ          Z10, Z8, Z8
+	VPSHUFD         $0x4e, Z9, Z10
+	VPXORQ          Z10, Z9, Z9
+	VPCLMULQDQ      $0x00, 3296(AX), Z9, Z9
+	VPXORQ          Z9, Z2, Z2
+	VBROADCASTI32X4 72(DX), Z9
+	VBROADCASTI32X4 80(DX), Z10
+	VPSRLDQ         $0x08, Z10, Z10
+	VPCLMULQDQ      $0x00, 2592(AX), Z9, Z11
+	VPXORQ          Z11, Z0, Z0
+	VPCLMULQDQ      $0x11, 2592(AX), Z9, Z11
+	VPXORQ          Z11, Z1, Z1
+	VPSHUFD         $0x4e, Z9, Z11
+	VPXORQ          Z11, Z9, Z11
+	VPCLMULQDQ      $0x00, 2720(AX), Z11, Z11
+	VPXORQ          Z11, Z6, Z6
+	VPXORQ          Z10, Z9, Z9
+	VPCLMULQDQ      $0x00, 2656(AX), Z10, Z10
+	VPXORQ          Z10, Z3, Z3
+	VPCLMULQDQ      $0x00, 2848(AX), Z9, Z10
+	VPXORQ          Z10, Z7, Z7
+	VPCLMULQDQ      $0x11, 2848(AX), Z9, Z10
+	VPXORQ          Z10, Z8, Z8
+	VPSHUFD         $0x4e, Z9, Z10
+	VPXORQ          Z10, Z9, Z9
+	VPCLMULQDQ      $0x00, 2912(AX), Z9, Z9
+	VPXORQ          Z9, Z2, Z2
+	VBROADCASTI32X4 96(DX), Z9
+	VBROADCASTI32X4 104(DX), Z10
+	VPSRLDQ         $0x08, Z10, Z10
+	VPCLMULQDQ      $0x00, 2208(AX), Z9, Z11
+	VPXORQ          Z11, Z0, Z0
+	VPCLMULQDQ      $0x11, 2208(AX), Z9, Z11
+	VPXORQ          Z11, Z1, Z1
+	VPSHUFD         $0x4e, Z9, Z11
+	VPXORQ          Z11, Z9, Z11
+	VPCLMULQDQ      $0x00, 2336(AX), Z11, Z11
+	VPXORQ          Z11, Z6, Z6
+	VPXORQ          Z10, Z9, Z9
+	VPCLMULQDQ      $0x00, 2272(AX), Z10, Z10
+	VPXORQ          Z10, Z3, Z3
+	VPCLMULQDQ      $0x00, 2464(AX), Z9, Z10
+	VPXORQ          Z10, Z7, Z7
+	VPCLMULQDQ      $0x11, 2464(AX), Z9, Z10
+	VPXORQ          Z10, Z8, Z8
+	VPSHUFD         $0x4e, Z9, Z10
+	VPXORQ          Z10, Z9, Z9
+	VPCLMULQDQ      $0x00, 2528(AX), Z9, Z9
+	VPXORQ          Z9, Z2, Z2
+	VBROADCASTI32X4 120(DX), Z9
+	VBROADCASTI32X4 128(DX), Z10
+	VPSRLDQ         $0x08, Z10, Z10
+	VPCLMULQDQ      $0x00, 1824(AX), Z9, Z11
+	VPXORQ          Z11, Z0, Z0
+	VPCLMULQDQ      $0x11, 1824(AX), Z9, Z11
+	VPXORQ          Z11, Z1, Z1
+	VPSHUFD         $0x4e, Z9, Z11
+	VPXORQ          Z11, Z9, Z11
+	VPCLMULQDQ      $0x00, 1952(AX), Z11, Z11
+	VPXORQ          Z11, Z6, Z6
+	VPXORQ          Z10, Z9, Z9
+	VPCLMULQDQ      $0x00, 1888(AX), Z10, Z10
+	VPXORQ          Z10, Z3, Z3
+	VPCLMULQDQ      $0x00, 2080(AX), Z9, Z10
+	VPXORQ          Z10, Z7, Z7
+	VPCLMULQDQ      $0x11, 2080(AX), Z9, Z10
+	VPXORQ          Z10, Z8, Z8
+	VPSHUFD         $0x4e, Z9, Z10
+	VPXORQ          Z10, Z9, Z9
+	VPCLMULQDQ      $0x00, 2144(AX), Z9, Z9
+	VPXORQ          Z9, Z2, Z2
+	VBROADCASTI32X4 144(DX), Z9
+	VBROADCASTI32X4 152(DX), Z10
+	VPSRLDQ         $0x08, Z10, Z10
+	VPCLMULQDQ      $0x00, 1440(AX), Z9, Z11
+	VPXORQ          Z11, Z0, Z0
+	VPCLMULQDQ      $0x11, 1440(AX), Z9, Z11
+	VPXORQ          Z11, Z1, Z1
+	VPSHUFD         $0x4e, Z9, Z11
+	VPXORQ          Z11, Z9, Z11
+	VPCLMULQDQ      $0x00, 1568(AX), Z11, Z11
+	VPXORQ          Z11, Z6, Z6
+	VPXORQ          Z10, Z9, Z9
+	VPCLMULQDQ      $0x00, 1504(AX), Z10, Z10
+	VPXORQ          Z10, Z3, Z3
+	VPCLMULQDQ      $0x00, 1696(AX), Z9, Z10
+	VPXORQ          Z10, Z7, Z7
+	VPCLMULQDQ      $0x11, 1696(AX), Z9, Z10
+	VPXORQ          Z10, Z8, Z8
+	VPSHUFD         $0x4e, Z9, Z10
+	VPXORQ          Z10, Z9, Z9
+	VPCLMULQDQ      $0x00, 1760(AX), Z9, Z9
+	VPXORQ          Z9, Z2, Z2
+	VPXORQ          Z0, Z6, Z6
+	VPXORQ          Z1, Z6, Z6
+	VPSLLDQ         $0x08, Z6, Z9
+	VPXORQ          Z9, Z0, Z0
+	VPSRLDQ         $0x08, Z6, Z6
+	VPXORQ          Z6, Z1, Z1
+	VPXORQ          Z7, Z2, Z2
+	VPXORQ          Z8, Z2, Z2
+	VPSLLDQ         $0x08, Z2, Z6
+	VPXORQ          Z6, Z7, Z6
+	VPSRLDQ         $0x08, Z2, Z2
+	VPXORQ          Z2, Z8, Z2
+	VPXORQ          Z0, Z6, Z6
+	VPXORQ          Z3, Z6, Z6
+	VPXORQ          Z1, Z2, Z2
+	VPXORQ          Z6, Z1, Z1
+	VPXORQ          Z3, Z2, Z2
+	VPCLMULQDQ      $0x01, faestPoly128x4<>+0(SB), Z2, Z3
+	VPXORQ          Z3, Z1, Z1
+	VPCLMULQDQ      $0x00, faestPoly128x4<>+0(SB), Z2, Z2
+	VPSLLDQ         $0x08, Z2, Z3
+	VPXORQ          Z3, Z0, Z0
+	VPSRLDQ         $0x08, Z2, Z2
+	VPXORQ          Z2, Z1, Z1
+	VPCLMULQDQ      $0x01, faestPoly128x4<>+0(SB), Z1, Z2
+	VPXORQ          Z2, Z0, Z0
+	VPSLLDQ         $0x08, Z1, Z1
+	VPSRLDQ         $0x08, Z1, Z1
+	VBROADCASTI32X4 168(DX), Z2
+	VBROADCASTI32X4 176(DX), Z3
+	VPSRLDQ         $0x08, Z3, Z3
+	VPXORQ          Z2, Z0, Z0
+	VPXORQ          Z3, Z1, Z1
+	ADDQ            $+192, DX
+	VMOVDQA64       Z0, Z2
+	VMOVDQA64       Z1, Z3
+	DECQ            CX
+
+	JNZ qsHorner192AVX512_block2 // public: the number of blocks is public
+
+qsHorner192AVX512_noblocks1:
+	MOVQ  BX, CX
+	TESTQ CX, CX
+
+	JZ qsHorner192AVX512_norest3 // public: the number of coefficients is public
+
+qsHorner192AVX512_rest4:
+	VMOVDQU64  (DX), X4
+	VMOVQ      16(DX), X5
+	ADDQ       $+24, DX
+	VPCLMULQDQ $0x00, 1440(AX), Z2, Z0
+	VPCLMULQDQ $0x11, 1440(AX), Z2, Z1
+	VPSHUFD    $0x4e, Z2, Z6
+	VPXORQ     Z6, Z2, Z6
+	VPCLMULQDQ $0x00, 1568(AX), Z6, Z6
+	VPXORQ     Z3, Z2, Z2
+	VPCLMULQDQ $0x00, 1504(AX), Z3, Z3
+	VPCLMULQDQ $0x00, 1696(AX), Z2, Z7
+	VPCLMULQDQ $0x11, 1696(AX), Z2, Z8
+	VPSHUFD    $0x4e, Z2, Z9
+	VPXORQ     Z9, Z2, Z2
+	VPCLMULQDQ $0x00, 1760(AX), Z2, Z2
+	VPXORQ     Z0, Z6, Z6
+	VPXORQ     Z1, Z6, Z6
+	VPSLLDQ    $0x08, Z6, Z9
+	VPXORQ     Z9, Z0, Z0
+	VPSRLDQ    $0x08, Z6, Z6
+	VPXORQ     Z6, Z1, Z1
+	VPXORQ     Z7, Z2, Z2
+	VPXORQ     Z8, Z2, Z2
+	VPSLLDQ    $0x08, Z2, Z6
+	VPXORQ     Z6, Z7, Z6
+	VPSRLDQ    $0x08, Z2, Z2
+	VPXORQ     Z2, Z8, Z2
+	VPXORQ     Z0, Z6, Z6
+	VPXORQ     Z3, Z6, Z6
+	VPXORQ     Z1, Z2, Z2
+	VPXORQ     Z6, Z1, Z1
+	VPXORQ     Z3, Z2, Z2
+	VPCLMULQDQ $0x01, faestPoly128x4<>+0(SB), Z2, Z3
+	VPXORQ     Z3, Z1, Z1
+	VPCLMULQDQ $0x00, faestPoly128x4<>+0(SB), Z2, Z2
+	VPSLLDQ    $0x08, Z2, Z3
+	VPXORQ     Z3, Z0, Z0
+	VPSRLDQ    $0x08, Z2, Z2
+	VPXORQ     Z2, Z1, Z1
+	VPCLMULQDQ $0x01, faestPoly128x4<>+0(SB), Z1, Z2
+	VPXORQ     Z2, Z0, Z0
+	VPSLLDQ    $0x08, Z1, Z1
+	VPSRLDQ    $0x08, Z1, Z1
+	VSHUFI64X2 $0x00, Z4, Z4, Z2
+	VSHUFI64X2 $0x00, Z5, Z5, Z3
+	VPXORQ     Z2, Z0, Z0
+	VPXORQ     Z3, Z1, Z1
+	VMOVDQA64  Z0, Z2
+	VMOVDQA64  Z1, Z3
+	DECQ       CX
+
+	JNZ qsHorner192AVX512_rest4 // public: the number of coefficients is public
+
+qsHorner192AVX512_norest3:
+	VMOVDQU64     X2, (SI)
+	VMOVQ         X3, 16(SI)
+	VEXTRACTI32X4 $0x01, Z2, X0
+	VEXTRACTI32X4 $0x01, Z3, X1
+	VMOVDQU64     X0, 32(SI)
+	VMOVQ         X1, 48(SI)
+	VEXTRACTI32X4 $0x02, Z2, X0
+	VEXTRACTI32X4 $0x02, Z3, X1
+	VMOVDQU64     X0, 64(SI)
+	VMOVQ         X1, 80(SI)
+	VEXTRACTI32X4 $0x03, Z2, X0
+	VEXTRACTI32X4 $0x03, Z3, X1
+	VMOVDQU64     X0, 96(SI)
+	VMOVQ         X1, 112(SI)
 	VZEROUPPER
 	RET
 
@@ -23843,6 +24874,875 @@ qsSboxInv192VAVX512_loop:
 	VPXORQ        X3, X1, X1
 	VMOVDQU64     X0, 12800(CX)
 	VMOVDQU64     X1, 12816(CX)
+	VZEROUPPER
+	RET
+
+// func qsHorner256AVX512(pts *[4][32]byte, rows []byte, ell int, y *[4][32]byte, scratch []byte)
+// Requires: AVX, AVX512BW, AVX512F, AVX512VL, VPCLMULQDQ
+TEXT ·qsHorner256AVX512(SB), NOSPLIT, $0-72
+	MOVQ         scratch_base+48(FP), AX
+	MOVQ         pts+0(FP), CX
+	MOVQ         rows_base+8(FP), DX
+	MOVQ         ell+32(FP), BX
+	MOVQ         y+40(FP), SI
+	VMOVDQU64    (CX), X0
+	VINSERTI32X4 $0x01, 32(CX), Z0, Z0
+	VINSERTI32X4 $0x02, 64(CX), Z0, Z0
+	VINSERTI32X4 $0x03, 96(CX), Z0, Z0
+	VMOVDQU64    16(CX), X1
+	VINSERTI32X4 $0x01, 48(CX), Z1, Z1
+	VINSERTI32X4 $0x02, 80(CX), Z1, Z1
+	VINSERTI32X4 $0x03, 112(CX), Z1, Z1
+	VMOVDQU64    Z0, 288(AX)
+	VMOVDQU64    Z1, 352(AX)
+	VMOVDQU64    Z0, 1440(AX)
+	VPSHUFD      $0x4e, Z0, Z2
+	VPXORQ       Z2, Z0, Z2
+	VMOVDQU64    Z2, 1568(AX)
+	VPXORQ       Z1, Z0, Z2
+	VMOVDQU64    Z1, 1504(AX)
+	VPSHUFD      $0x4e, Z1, Z7
+	VPXORQ       Z7, Z1, Z7
+	VMOVDQU64    Z7, 1632(AX)
+	VMOVDQU64    Z2, 1696(AX)
+	VPSHUFD      $0x4e, Z2, Z7
+	VPXORQ       Z7, Z2, Z2
+	VMOVDQU64    Z2, 1760(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z0, Z2
+	VPCLMULQDQ   $0x11, 1440(AX), Z0, Z7
+	VPSHUFD      $0x4e, Z0, Z8
+	VPXORQ       Z8, Z0, Z8
+	VPCLMULQDQ   $0x00, 1568(AX), Z8, Z8
+	VPXORQ       Z1, Z0, Z0
+	VPCLMULQDQ   $0x00, 1504(AX), Z1, Z9
+	VPCLMULQDQ   $0x00, 1696(AX), Z0, Z10
+	VPCLMULQDQ   $0x11, 1696(AX), Z0, Z11
+	VPCLMULQDQ   $0x11, 1504(AX), Z1, Z12
+	VPSHUFD      $0x4e, Z1, Z13
+	VPXORQ       Z13, Z1, Z1
+	VPCLMULQDQ   $0x00, 1632(AX), Z1, Z1
+	VPSHUFD      $0x4e, Z0, Z13
+	VPXORQ       Z13, Z0, Z0
+	VPCLMULQDQ   $0x00, 1760(AX), Z0, Z0
+	VPXORQ       Z2, Z8, Z8
+	VPXORQ       Z7, Z8, Z8
+	VPSLLDQ      $0x08, Z8, Z13
+	VPXORQ       Z13, Z2, Z2
+	VPSRLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z10, Z0, Z0
+	VPXORQ       Z11, Z0, Z0
+	VPSLLDQ      $0x08, Z0, Z8
+	VPXORQ       Z8, Z10, Z8
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z11, Z0
+	VPXORQ       Z9, Z1, Z1
+	VPXORQ       Z12, Z1, Z1
+	VPSLLDQ      $0x08, Z1, Z10
+	VPXORQ       Z10, Z9, Z9
+	VPSRLDQ      $0x08, Z1, Z1
+	VPXORQ       Z1, Z12, Z1
+	VPXORQ       Z2, Z8, Z8
+	VPXORQ       Z9, Z8, Z8
+	VPXORQ       Z7, Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z9, Z0, Z0
+	VPCLMULQDQ   $0x01, faestPoly256x4<>+0(SB), Z1, Z8
+	VPSRLDQ      $0x08, Z8, Z9
+	VPXORQ       Z9, Z0, Z0
+	VPSLLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPCLMULQDQ   $0x00, faestPoly256x4<>+0(SB), Z1, Z1
+	VPXORQ       Z1, Z7, Z7
+	VPCLMULQDQ   $0x01, faestPoly256x4<>+0(SB), Z0, Z1
+	VPSRLDQ      $0x08, Z1, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPSLLDQ      $0x08, Z1, Z1
+	VPXORQ       Z1, Z2, Z2
+	VPCLMULQDQ   $0x00, faestPoly256x4<>+0(SB), Z0, Z0
+	VPXORQ       Z0, Z2, Z2
+	VMOVDQU64    Z2, 416(AX)
+	VMOVDQU64    Z7, 480(AX)
+	VMOVDQU64    Z2, 1824(AX)
+	VPSHUFD      $0x4e, Z2, Z0
+	VPXORQ       Z0, Z2, Z0
+	VMOVDQU64    Z0, 1952(AX)
+	VPXORQ       Z7, Z2, Z0
+	VMOVDQU64    Z7, 1888(AX)
+	VPSHUFD      $0x4e, Z7, Z1
+	VPXORQ       Z1, Z7, Z1
+	VMOVDQU64    Z1, 2016(AX)
+	VMOVDQU64    Z0, 2080(AX)
+	VPSHUFD      $0x4e, Z0, Z1
+	VPXORQ       Z1, Z0, Z0
+	VMOVDQU64    Z0, 2144(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z2, Z0
+	VPCLMULQDQ   $0x11, 1440(AX), Z2, Z1
+	VPSHUFD      $0x4e, Z2, Z8
+	VPXORQ       Z8, Z2, Z8
+	VPCLMULQDQ   $0x00, 1568(AX), Z8, Z8
+	VPXORQ       Z7, Z2, Z2
+	VPCLMULQDQ   $0x00, 1504(AX), Z7, Z9
+	VPCLMULQDQ   $0x00, 1696(AX), Z2, Z10
+	VPCLMULQDQ   $0x11, 1696(AX), Z2, Z11
+	VPCLMULQDQ   $0x11, 1504(AX), Z7, Z12
+	VPSHUFD      $0x4e, Z7, Z13
+	VPXORQ       Z13, Z7, Z7
+	VPCLMULQDQ   $0x00, 1632(AX), Z7, Z7
+	VPSHUFD      $0x4e, Z2, Z13
+	VPXORQ       Z13, Z2, Z2
+	VPCLMULQDQ   $0x00, 1760(AX), Z2, Z2
+	VPXORQ       Z0, Z8, Z8
+	VPXORQ       Z1, Z8, Z8
+	VPSLLDQ      $0x08, Z8, Z13
+	VPXORQ       Z13, Z0, Z0
+	VPSRLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z1, Z1
+	VPXORQ       Z10, Z2, Z2
+	VPXORQ       Z11, Z2, Z2
+	VPSLLDQ      $0x08, Z2, Z8
+	VPXORQ       Z8, Z10, Z8
+	VPSRLDQ      $0x08, Z2, Z2
+	VPXORQ       Z2, Z11, Z2
+	VPXORQ       Z9, Z7, Z7
+	VPXORQ       Z12, Z7, Z7
+	VPSLLDQ      $0x08, Z7, Z10
+	VPXORQ       Z10, Z9, Z9
+	VPSRLDQ      $0x08, Z7, Z7
+	VPXORQ       Z7, Z12, Z7
+	VPXORQ       Z0, Z8, Z8
+	VPXORQ       Z9, Z8, Z8
+	VPXORQ       Z1, Z2, Z2
+	VPXORQ       Z7, Z2, Z2
+	VPXORQ       Z8, Z1, Z1
+	VPXORQ       Z9, Z2, Z2
+	VPCLMULQDQ   $0x01, faestPoly256x4<>+0(SB), Z7, Z8
+	VPSRLDQ      $0x08, Z8, Z9
+	VPXORQ       Z9, Z2, Z2
+	VPSLLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z1, Z1
+	VPCLMULQDQ   $0x00, faestPoly256x4<>+0(SB), Z7, Z7
+	VPXORQ       Z7, Z1, Z1
+	VPCLMULQDQ   $0x01, faestPoly256x4<>+0(SB), Z2, Z7
+	VPSRLDQ      $0x08, Z7, Z8
+	VPXORQ       Z8, Z1, Z1
+	VPSLLDQ      $0x08, Z7, Z7
+	VPXORQ       Z7, Z0, Z0
+	VPCLMULQDQ   $0x00, faestPoly256x4<>+0(SB), Z2, Z2
+	VPXORQ       Z2, Z0, Z0
+	VMOVDQU64    Z0, 544(AX)
+	VMOVDQU64    Z1, 608(AX)
+	VMOVDQU64    Z0, 2208(AX)
+	VPSHUFD      $0x4e, Z0, Z2
+	VPXORQ       Z2, Z0, Z2
+	VMOVDQU64    Z2, 2336(AX)
+	VPXORQ       Z1, Z0, Z2
+	VMOVDQU64    Z1, 2272(AX)
+	VPSHUFD      $0x4e, Z1, Z7
+	VPXORQ       Z7, Z1, Z7
+	VMOVDQU64    Z7, 2400(AX)
+	VMOVDQU64    Z2, 2464(AX)
+	VPSHUFD      $0x4e, Z2, Z7
+	VPXORQ       Z7, Z2, Z2
+	VMOVDQU64    Z2, 2528(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z0, Z2
+	VPCLMULQDQ   $0x11, 1440(AX), Z0, Z7
+	VPSHUFD      $0x4e, Z0, Z8
+	VPXORQ       Z8, Z0, Z8
+	VPCLMULQDQ   $0x00, 1568(AX), Z8, Z8
+	VPXORQ       Z1, Z0, Z0
+	VPCLMULQDQ   $0x00, 1504(AX), Z1, Z9
+	VPCLMULQDQ   $0x00, 1696(AX), Z0, Z10
+	VPCLMULQDQ   $0x11, 1696(AX), Z0, Z11
+	VPCLMULQDQ   $0x11, 1504(AX), Z1, Z12
+	VPSHUFD      $0x4e, Z1, Z13
+	VPXORQ       Z13, Z1, Z1
+	VPCLMULQDQ   $0x00, 1632(AX), Z1, Z1
+	VPSHUFD      $0x4e, Z0, Z13
+	VPXORQ       Z13, Z0, Z0
+	VPCLMULQDQ   $0x00, 1760(AX), Z0, Z0
+	VPXORQ       Z2, Z8, Z8
+	VPXORQ       Z7, Z8, Z8
+	VPSLLDQ      $0x08, Z8, Z13
+	VPXORQ       Z13, Z2, Z2
+	VPSRLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z10, Z0, Z0
+	VPXORQ       Z11, Z0, Z0
+	VPSLLDQ      $0x08, Z0, Z8
+	VPXORQ       Z8, Z10, Z8
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z11, Z0
+	VPXORQ       Z9, Z1, Z1
+	VPXORQ       Z12, Z1, Z1
+	VPSLLDQ      $0x08, Z1, Z10
+	VPXORQ       Z10, Z9, Z9
+	VPSRLDQ      $0x08, Z1, Z1
+	VPXORQ       Z1, Z12, Z1
+	VPXORQ       Z2, Z8, Z8
+	VPXORQ       Z9, Z8, Z8
+	VPXORQ       Z7, Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z9, Z0, Z0
+	VPCLMULQDQ   $0x01, faestPoly256x4<>+0(SB), Z1, Z8
+	VPSRLDQ      $0x08, Z8, Z9
+	VPXORQ       Z9, Z0, Z0
+	VPSLLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPCLMULQDQ   $0x00, faestPoly256x4<>+0(SB), Z1, Z1
+	VPXORQ       Z1, Z7, Z7
+	VPCLMULQDQ   $0x01, faestPoly256x4<>+0(SB), Z0, Z1
+	VPSRLDQ      $0x08, Z1, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPSLLDQ      $0x08, Z1, Z1
+	VPXORQ       Z1, Z2, Z2
+	VPCLMULQDQ   $0x00, faestPoly256x4<>+0(SB), Z0, Z0
+	VPXORQ       Z0, Z2, Z2
+	VMOVDQU64    Z2, 672(AX)
+	VMOVDQU64    Z7, 736(AX)
+	VMOVDQU64    Z2, 2592(AX)
+	VPSHUFD      $0x4e, Z2, Z0
+	VPXORQ       Z0, Z2, Z0
+	VMOVDQU64    Z0, 2720(AX)
+	VPXORQ       Z7, Z2, Z0
+	VMOVDQU64    Z7, 2656(AX)
+	VPSHUFD      $0x4e, Z7, Z1
+	VPXORQ       Z1, Z7, Z1
+	VMOVDQU64    Z1, 2784(AX)
+	VMOVDQU64    Z0, 2848(AX)
+	VPSHUFD      $0x4e, Z0, Z1
+	VPXORQ       Z1, Z0, Z0
+	VMOVDQU64    Z0, 2912(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z2, Z0
+	VPCLMULQDQ   $0x11, 1440(AX), Z2, Z1
+	VPSHUFD      $0x4e, Z2, Z8
+	VPXORQ       Z8, Z2, Z8
+	VPCLMULQDQ   $0x00, 1568(AX), Z8, Z8
+	VPXORQ       Z7, Z2, Z2
+	VPCLMULQDQ   $0x00, 1504(AX), Z7, Z9
+	VPCLMULQDQ   $0x00, 1696(AX), Z2, Z10
+	VPCLMULQDQ   $0x11, 1696(AX), Z2, Z11
+	VPCLMULQDQ   $0x11, 1504(AX), Z7, Z12
+	VPSHUFD      $0x4e, Z7, Z13
+	VPXORQ       Z13, Z7, Z7
+	VPCLMULQDQ   $0x00, 1632(AX), Z7, Z7
+	VPSHUFD      $0x4e, Z2, Z13
+	VPXORQ       Z13, Z2, Z2
+	VPCLMULQDQ   $0x00, 1760(AX), Z2, Z2
+	VPXORQ       Z0, Z8, Z8
+	VPXORQ       Z1, Z8, Z8
+	VPSLLDQ      $0x08, Z8, Z13
+	VPXORQ       Z13, Z0, Z0
+	VPSRLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z1, Z1
+	VPXORQ       Z10, Z2, Z2
+	VPXORQ       Z11, Z2, Z2
+	VPSLLDQ      $0x08, Z2, Z8
+	VPXORQ       Z8, Z10, Z8
+	VPSRLDQ      $0x08, Z2, Z2
+	VPXORQ       Z2, Z11, Z2
+	VPXORQ       Z9, Z7, Z7
+	VPXORQ       Z12, Z7, Z7
+	VPSLLDQ      $0x08, Z7, Z10
+	VPXORQ       Z10, Z9, Z9
+	VPSRLDQ      $0x08, Z7, Z7
+	VPXORQ       Z7, Z12, Z7
+	VPXORQ       Z0, Z8, Z8
+	VPXORQ       Z9, Z8, Z8
+	VPXORQ       Z1, Z2, Z2
+	VPXORQ       Z7, Z2, Z2
+	VPXORQ       Z8, Z1, Z1
+	VPXORQ       Z9, Z2, Z2
+	VPCLMULQDQ   $0x01, faestPoly256x4<>+0(SB), Z7, Z8
+	VPSRLDQ      $0x08, Z8, Z9
+	VPXORQ       Z9, Z2, Z2
+	VPSLLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z1, Z1
+	VPCLMULQDQ   $0x00, faestPoly256x4<>+0(SB), Z7, Z7
+	VPXORQ       Z7, Z1, Z1
+	VPCLMULQDQ   $0x01, faestPoly256x4<>+0(SB), Z2, Z7
+	VPSRLDQ      $0x08, Z7, Z8
+	VPXORQ       Z8, Z1, Z1
+	VPSLLDQ      $0x08, Z7, Z7
+	VPXORQ       Z7, Z0, Z0
+	VPCLMULQDQ   $0x00, faestPoly256x4<>+0(SB), Z2, Z2
+	VPXORQ       Z2, Z0, Z0
+	VMOVDQU64    Z0, 800(AX)
+	VMOVDQU64    Z1, 864(AX)
+	VMOVDQU64    Z0, 2976(AX)
+	VPSHUFD      $0x4e, Z0, Z2
+	VPXORQ       Z2, Z0, Z2
+	VMOVDQU64    Z2, 3104(AX)
+	VPXORQ       Z1, Z0, Z2
+	VMOVDQU64    Z1, 3040(AX)
+	VPSHUFD      $0x4e, Z1, Z7
+	VPXORQ       Z7, Z1, Z7
+	VMOVDQU64    Z7, 3168(AX)
+	VMOVDQU64    Z2, 3232(AX)
+	VPSHUFD      $0x4e, Z2, Z7
+	VPXORQ       Z7, Z2, Z2
+	VMOVDQU64    Z2, 3296(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z0, Z2
+	VPCLMULQDQ   $0x11, 1440(AX), Z0, Z7
+	VPSHUFD      $0x4e, Z0, Z8
+	VPXORQ       Z8, Z0, Z8
+	VPCLMULQDQ   $0x00, 1568(AX), Z8, Z8
+	VPXORQ       Z1, Z0, Z0
+	VPCLMULQDQ   $0x00, 1504(AX), Z1, Z9
+	VPCLMULQDQ   $0x00, 1696(AX), Z0, Z10
+	VPCLMULQDQ   $0x11, 1696(AX), Z0, Z11
+	VPCLMULQDQ   $0x11, 1504(AX), Z1, Z12
+	VPSHUFD      $0x4e, Z1, Z13
+	VPXORQ       Z13, Z1, Z1
+	VPCLMULQDQ   $0x00, 1632(AX), Z1, Z1
+	VPSHUFD      $0x4e, Z0, Z13
+	VPXORQ       Z13, Z0, Z0
+	VPCLMULQDQ   $0x00, 1760(AX), Z0, Z0
+	VPXORQ       Z2, Z8, Z8
+	VPXORQ       Z7, Z8, Z8
+	VPSLLDQ      $0x08, Z8, Z13
+	VPXORQ       Z13, Z2, Z2
+	VPSRLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z10, Z0, Z0
+	VPXORQ       Z11, Z0, Z0
+	VPSLLDQ      $0x08, Z0, Z8
+	VPXORQ       Z8, Z10, Z8
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z11, Z0
+	VPXORQ       Z9, Z1, Z1
+	VPXORQ       Z12, Z1, Z1
+	VPSLLDQ      $0x08, Z1, Z10
+	VPXORQ       Z10, Z9, Z9
+	VPSRLDQ      $0x08, Z1, Z1
+	VPXORQ       Z1, Z12, Z1
+	VPXORQ       Z2, Z8, Z8
+	VPXORQ       Z9, Z8, Z8
+	VPXORQ       Z7, Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z9, Z0, Z0
+	VPCLMULQDQ   $0x01, faestPoly256x4<>+0(SB), Z1, Z8
+	VPSRLDQ      $0x08, Z8, Z9
+	VPXORQ       Z9, Z0, Z0
+	VPSLLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPCLMULQDQ   $0x00, faestPoly256x4<>+0(SB), Z1, Z1
+	VPXORQ       Z1, Z7, Z7
+	VPCLMULQDQ   $0x01, faestPoly256x4<>+0(SB), Z0, Z1
+	VPSRLDQ      $0x08, Z1, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPSLLDQ      $0x08, Z1, Z1
+	VPXORQ       Z1, Z2, Z2
+	VPCLMULQDQ   $0x00, faestPoly256x4<>+0(SB), Z0, Z0
+	VPXORQ       Z0, Z2, Z2
+	VMOVDQU64    Z2, 928(AX)
+	VMOVDQU64    Z7, 992(AX)
+	VMOVDQU64    Z2, 3360(AX)
+	VPSHUFD      $0x4e, Z2, Z0
+	VPXORQ       Z0, Z2, Z0
+	VMOVDQU64    Z0, 3488(AX)
+	VPXORQ       Z7, Z2, Z0
+	VMOVDQU64    Z7, 3424(AX)
+	VPSHUFD      $0x4e, Z7, Z1
+	VPXORQ       Z1, Z7, Z1
+	VMOVDQU64    Z1, 3552(AX)
+	VMOVDQU64    Z0, 3616(AX)
+	VPSHUFD      $0x4e, Z0, Z1
+	VPXORQ       Z1, Z0, Z0
+	VMOVDQU64    Z0, 3680(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z2, Z0
+	VPCLMULQDQ   $0x11, 1440(AX), Z2, Z1
+	VPSHUFD      $0x4e, Z2, Z8
+	VPXORQ       Z8, Z2, Z8
+	VPCLMULQDQ   $0x00, 1568(AX), Z8, Z8
+	VPXORQ       Z7, Z2, Z2
+	VPCLMULQDQ   $0x00, 1504(AX), Z7, Z9
+	VPCLMULQDQ   $0x00, 1696(AX), Z2, Z10
+	VPCLMULQDQ   $0x11, 1696(AX), Z2, Z11
+	VPCLMULQDQ   $0x11, 1504(AX), Z7, Z12
+	VPSHUFD      $0x4e, Z7, Z13
+	VPXORQ       Z13, Z7, Z7
+	VPCLMULQDQ   $0x00, 1632(AX), Z7, Z7
+	VPSHUFD      $0x4e, Z2, Z13
+	VPXORQ       Z13, Z2, Z2
+	VPCLMULQDQ   $0x00, 1760(AX), Z2, Z2
+	VPXORQ       Z0, Z8, Z8
+	VPXORQ       Z1, Z8, Z8
+	VPSLLDQ      $0x08, Z8, Z13
+	VPXORQ       Z13, Z0, Z0
+	VPSRLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z1, Z1
+	VPXORQ       Z10, Z2, Z2
+	VPXORQ       Z11, Z2, Z2
+	VPSLLDQ      $0x08, Z2, Z8
+	VPXORQ       Z8, Z10, Z8
+	VPSRLDQ      $0x08, Z2, Z2
+	VPXORQ       Z2, Z11, Z2
+	VPXORQ       Z9, Z7, Z7
+	VPXORQ       Z12, Z7, Z7
+	VPSLLDQ      $0x08, Z7, Z10
+	VPXORQ       Z10, Z9, Z9
+	VPSRLDQ      $0x08, Z7, Z7
+	VPXORQ       Z7, Z12, Z7
+	VPXORQ       Z0, Z8, Z8
+	VPXORQ       Z9, Z8, Z8
+	VPXORQ       Z1, Z2, Z2
+	VPXORQ       Z7, Z2, Z2
+	VPXORQ       Z8, Z1, Z1
+	VPXORQ       Z9, Z2, Z2
+	VPCLMULQDQ   $0x01, faestPoly256x4<>+0(SB), Z7, Z8
+	VPSRLDQ      $0x08, Z8, Z9
+	VPXORQ       Z9, Z2, Z2
+	VPSLLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z1, Z1
+	VPCLMULQDQ   $0x00, faestPoly256x4<>+0(SB), Z7, Z7
+	VPXORQ       Z7, Z1, Z1
+	VPCLMULQDQ   $0x01, faestPoly256x4<>+0(SB), Z2, Z7
+	VPSRLDQ      $0x08, Z7, Z8
+	VPXORQ       Z8, Z1, Z1
+	VPSLLDQ      $0x08, Z7, Z7
+	VPXORQ       Z7, Z0, Z0
+	VPCLMULQDQ   $0x00, faestPoly256x4<>+0(SB), Z2, Z2
+	VPXORQ       Z2, Z0, Z0
+	VMOVDQU64    Z0, 1056(AX)
+	VMOVDQU64    Z1, 1120(AX)
+	VMOVDQU64    Z0, 3744(AX)
+	VPSHUFD      $0x4e, Z0, Z2
+	VPXORQ       Z2, Z0, Z2
+	VMOVDQU64    Z2, 3872(AX)
+	VPXORQ       Z1, Z0, Z2
+	VMOVDQU64    Z1, 3808(AX)
+	VPSHUFD      $0x4e, Z1, Z7
+	VPXORQ       Z7, Z1, Z7
+	VMOVDQU64    Z7, 3936(AX)
+	VMOVDQU64    Z2, 4000(AX)
+	VPSHUFD      $0x4e, Z2, Z7
+	VPXORQ       Z7, Z2, Z2
+	VMOVDQU64    Z2, 4064(AX)
+	VPCLMULQDQ   $0x00, 1440(AX), Z0, Z2
+	VPCLMULQDQ   $0x11, 1440(AX), Z0, Z7
+	VPSHUFD      $0x4e, Z0, Z8
+	VPXORQ       Z8, Z0, Z8
+	VPCLMULQDQ   $0x00, 1568(AX), Z8, Z8
+	VPXORQ       Z1, Z0, Z0
+	VPCLMULQDQ   $0x00, 1504(AX), Z1, Z9
+	VPCLMULQDQ   $0x00, 1696(AX), Z0, Z10
+	VPCLMULQDQ   $0x11, 1696(AX), Z0, Z11
+	VPCLMULQDQ   $0x11, 1504(AX), Z1, Z12
+	VPSHUFD      $0x4e, Z1, Z13
+	VPXORQ       Z13, Z1, Z1
+	VPCLMULQDQ   $0x00, 1632(AX), Z1, Z1
+	VPSHUFD      $0x4e, Z0, Z13
+	VPXORQ       Z13, Z0, Z0
+	VPCLMULQDQ   $0x00, 1760(AX), Z0, Z0
+	VPXORQ       Z2, Z8, Z8
+	VPXORQ       Z7, Z8, Z8
+	VPSLLDQ      $0x08, Z8, Z13
+	VPXORQ       Z13, Z2, Z2
+	VPSRLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z10, Z0, Z0
+	VPXORQ       Z11, Z0, Z0
+	VPSLLDQ      $0x08, Z0, Z8
+	VPXORQ       Z8, Z10, Z8
+	VPSRLDQ      $0x08, Z0, Z0
+	VPXORQ       Z0, Z11, Z0
+	VPXORQ       Z9, Z1, Z1
+	VPXORQ       Z12, Z1, Z1
+	VPSLLDQ      $0x08, Z1, Z10
+	VPXORQ       Z10, Z9, Z9
+	VPSRLDQ      $0x08, Z1, Z1
+	VPXORQ       Z1, Z12, Z1
+	VPXORQ       Z2, Z8, Z8
+	VPXORQ       Z9, Z8, Z8
+	VPXORQ       Z7, Z0, Z0
+	VPXORQ       Z1, Z0, Z0
+	VPXORQ       Z8, Z7, Z7
+	VPXORQ       Z9, Z0, Z0
+	VPCLMULQDQ   $0x01, faestPoly256x4<>+0(SB), Z1, Z8
+	VPSRLDQ      $0x08, Z8, Z9
+	VPXORQ       Z9, Z0, Z0
+	VPSLLDQ      $0x08, Z8, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPCLMULQDQ   $0x00, faestPoly256x4<>+0(SB), Z1, Z1
+	VPXORQ       Z1, Z7, Z7
+	VPCLMULQDQ   $0x01, faestPoly256x4<>+0(SB), Z0, Z1
+	VPSRLDQ      $0x08, Z1, Z8
+	VPXORQ       Z8, Z7, Z7
+	VPSLLDQ      $0x08, Z1, Z1
+	VPXORQ       Z1, Z2, Z2
+	VPCLMULQDQ   $0x00, faestPoly256x4<>+0(SB), Z0, Z0
+	VPXORQ       Z0, Z2, Z2
+	VMOVDQU64    Z2, 4128(AX)
+	VPSHUFD      $0x4e, Z2, Z0
+	VPXORQ       Z0, Z2, Z0
+	VMOVDQU64    Z0, 4256(AX)
+	VPXORQ       Z7, Z2, Z0
+	VMOVDQU64    Z7, 4192(AX)
+	VPSHUFD      $0x4e, Z7, Z1
+	VPXORQ       Z1, Z7, Z1
+	VMOVDQU64    Z1, 4320(AX)
+	VMOVDQU64    Z0, 4384(AX)
+	VPSHUFD      $0x4e, Z0, Z1
+	VPXORQ       Z1, Z0, Z0
+	VMOVDQU64    Z0, 4448(AX)
+	MOVQ         BX, CX
+	SHRQ         $0x03, CX
+	ANDQ         $+7, BX
+	VPXORQ       Z3, Z3, Z3
+	VPXORQ       Z4, Z4, Z4
+	MOVQ         CX, CX
+	TESTQ        CX, CX
+
+	JZ qsHorner256AVX512_noblocks1 // public: the number of blocks is public
+
+qsHorner256AVX512_block2:
+	VPCLMULQDQ      $0x00, 4128(AX), Z3, Z0
+	VPCLMULQDQ      $0x11, 4128(AX), Z3, Z1
+	VPSHUFD         $0x4e, Z3, Z2
+	VPXORQ          Z2, Z3, Z2
+	VPCLMULQDQ      $0x00, 4256(AX), Z2, Z2
+	VPXORQ          Z4, Z3, Z3
+	VPCLMULQDQ      $0x00, 4192(AX), Z4, Z7
+	VPCLMULQDQ      $0x00, 4384(AX), Z3, Z8
+	VPCLMULQDQ      $0x11, 4384(AX), Z3, Z9
+	VPCLMULQDQ      $0x11, 4192(AX), Z4, Z10
+	VPSHUFD         $0x4e, Z4, Z11
+	VPXORQ          Z11, Z4, Z4
+	VPCLMULQDQ      $0x00, 4320(AX), Z4, Z4
+	VPSHUFD         $0x4e, Z3, Z11
+	VPXORQ          Z11, Z3, Z3
+	VPCLMULQDQ      $0x00, 4448(AX), Z3, Z3
+	VBROADCASTI32X4 (DX), Z11
+	VBROADCASTI32X4 16(DX), Z12
+	VPCLMULQDQ      $0x00, 3744(AX), Z11, Z13
+	VPXORQ          Z13, Z0, Z0
+	VPCLMULQDQ      $0x11, 3744(AX), Z11, Z13
+	VPXORQ          Z13, Z1, Z1
+	VPSHUFD         $0x4e, Z11, Z13
+	VPXORQ          Z13, Z11, Z13
+	VPCLMULQDQ      $0x00, 3872(AX), Z13, Z13
+	VPXORQ          Z13, Z2, Z2
+	VPXORQ          Z12, Z11, Z11
+	VPCLMULQDQ      $0x00, 3808(AX), Z12, Z13
+	VPXORQ          Z13, Z7, Z7
+	VPCLMULQDQ      $0x00, 4000(AX), Z11, Z13
+	VPXORQ          Z13, Z8, Z8
+	VPCLMULQDQ      $0x11, 4000(AX), Z11, Z13
+	VPXORQ          Z13, Z9, Z9
+	VPCLMULQDQ      $0x11, 3808(AX), Z12, Z13
+	VPXORQ          Z13, Z10, Z10
+	VPSHUFD         $0x4e, Z12, Z13
+	VPXORQ          Z13, Z12, Z12
+	VPCLMULQDQ      $0x00, 3936(AX), Z12, Z12
+	VPXORQ          Z12, Z4, Z4
+	VPSHUFD         $0x4e, Z11, Z12
+	VPXORQ          Z12, Z11, Z11
+	VPCLMULQDQ      $0x00, 4064(AX), Z11, Z11
+	VPXORQ          Z11, Z3, Z3
+	VBROADCASTI32X4 32(DX), Z11
+	VBROADCASTI32X4 48(DX), Z12
+	VPCLMULQDQ      $0x00, 3360(AX), Z11, Z13
+	VPXORQ          Z13, Z0, Z0
+	VPCLMULQDQ      $0x11, 3360(AX), Z11, Z13
+	VPXORQ          Z13, Z1, Z1
+	VPSHUFD         $0x4e, Z11, Z13
+	VPXORQ          Z13, Z11, Z13
+	VPCLMULQDQ      $0x00, 3488(AX), Z13, Z13
+	VPXORQ          Z13, Z2, Z2
+	VPXORQ          Z12, Z11, Z11
+	VPCLMULQDQ      $0x00, 3424(AX), Z12, Z13
+	VPXORQ          Z13, Z7, Z7
+	VPCLMULQDQ      $0x00, 3616(AX), Z11, Z13
+	VPXORQ          Z13, Z8, Z8
+	VPCLMULQDQ      $0x11, 3616(AX), Z11, Z13
+	VPXORQ          Z13, Z9, Z9
+	VPCLMULQDQ      $0x11, 3424(AX), Z12, Z13
+	VPXORQ          Z13, Z10, Z10
+	VPSHUFD         $0x4e, Z12, Z13
+	VPXORQ          Z13, Z12, Z12
+	VPCLMULQDQ      $0x00, 3552(AX), Z12, Z12
+	VPXORQ          Z12, Z4, Z4
+	VPSHUFD         $0x4e, Z11, Z12
+	VPXORQ          Z12, Z11, Z11
+	VPCLMULQDQ      $0x00, 3680(AX), Z11, Z11
+	VPXORQ          Z11, Z3, Z3
+	VBROADCASTI32X4 64(DX), Z11
+	VBROADCASTI32X4 80(DX), Z12
+	VPCLMULQDQ      $0x00, 2976(AX), Z11, Z13
+	VPXORQ          Z13, Z0, Z0
+	VPCLMULQDQ      $0x11, 2976(AX), Z11, Z13
+	VPXORQ          Z13, Z1, Z1
+	VPSHUFD         $0x4e, Z11, Z13
+	VPXORQ          Z13, Z11, Z13
+	VPCLMULQDQ      $0x00, 3104(AX), Z13, Z13
+	VPXORQ          Z13, Z2, Z2
+	VPXORQ          Z12, Z11, Z11
+	VPCLMULQDQ      $0x00, 3040(AX), Z12, Z13
+	VPXORQ          Z13, Z7, Z7
+	VPCLMULQDQ      $0x00, 3232(AX), Z11, Z13
+	VPXORQ          Z13, Z8, Z8
+	VPCLMULQDQ      $0x11, 3232(AX), Z11, Z13
+	VPXORQ          Z13, Z9, Z9
+	VPCLMULQDQ      $0x11, 3040(AX), Z12, Z13
+	VPXORQ          Z13, Z10, Z10
+	VPSHUFD         $0x4e, Z12, Z13
+	VPXORQ          Z13, Z12, Z12
+	VPCLMULQDQ      $0x00, 3168(AX), Z12, Z12
+	VPXORQ          Z12, Z4, Z4
+	VPSHUFD         $0x4e, Z11, Z12
+	VPXORQ          Z12, Z11, Z11
+	VPCLMULQDQ      $0x00, 3296(AX), Z11, Z11
+	VPXORQ          Z11, Z3, Z3
+	VBROADCASTI32X4 96(DX), Z11
+	VBROADCASTI32X4 112(DX), Z12
+	VPCLMULQDQ      $0x00, 2592(AX), Z11, Z13
+	VPXORQ          Z13, Z0, Z0
+	VPCLMULQDQ      $0x11, 2592(AX), Z11, Z13
+	VPXORQ          Z13, Z1, Z1
+	VPSHUFD         $0x4e, Z11, Z13
+	VPXORQ          Z13, Z11, Z13
+	VPCLMULQDQ      $0x00, 2720(AX), Z13, Z13
+	VPXORQ          Z13, Z2, Z2
+	VPXORQ          Z12, Z11, Z11
+	VPCLMULQDQ      $0x00, 2656(AX), Z12, Z13
+	VPXORQ          Z13, Z7, Z7
+	VPCLMULQDQ      $0x00, 2848(AX), Z11, Z13
+	VPXORQ          Z13, Z8, Z8
+	VPCLMULQDQ      $0x11, 2848(AX), Z11, Z13
+	VPXORQ          Z13, Z9, Z9
+	VPCLMULQDQ      $0x11, 2656(AX), Z12, Z13
+	VPXORQ          Z13, Z10, Z10
+	VPSHUFD         $0x4e, Z12, Z13
+	VPXORQ          Z13, Z12, Z12
+	VPCLMULQDQ      $0x00, 2784(AX), Z12, Z12
+	VPXORQ          Z12, Z4, Z4
+	VPSHUFD         $0x4e, Z11, Z12
+	VPXORQ          Z12, Z11, Z11
+	VPCLMULQDQ      $0x00, 2912(AX), Z11, Z11
+	VPXORQ          Z11, Z3, Z3
+	VBROADCASTI32X4 128(DX), Z11
+	VBROADCASTI32X4 144(DX), Z12
+	VPCLMULQDQ      $0x00, 2208(AX), Z11, Z13
+	VPXORQ          Z13, Z0, Z0
+	VPCLMULQDQ      $0x11, 2208(AX), Z11, Z13
+	VPXORQ          Z13, Z1, Z1
+	VPSHUFD         $0x4e, Z11, Z13
+	VPXORQ          Z13, Z11, Z13
+	VPCLMULQDQ      $0x00, 2336(AX), Z13, Z13
+	VPXORQ          Z13, Z2, Z2
+	VPXORQ          Z12, Z11, Z11
+	VPCLMULQDQ      $0x00, 2272(AX), Z12, Z13
+	VPXORQ          Z13, Z7, Z7
+	VPCLMULQDQ      $0x00, 2464(AX), Z11, Z13
+	VPXORQ          Z13, Z8, Z8
+	VPCLMULQDQ      $0x11, 2464(AX), Z11, Z13
+	VPXORQ          Z13, Z9, Z9
+	VPCLMULQDQ      $0x11, 2272(AX), Z12, Z13
+	VPXORQ          Z13, Z10, Z10
+	VPSHUFD         $0x4e, Z12, Z13
+	VPXORQ          Z13, Z12, Z12
+	VPCLMULQDQ      $0x00, 2400(AX), Z12, Z12
+	VPXORQ          Z12, Z4, Z4
+	VPSHUFD         $0x4e, Z11, Z12
+	VPXORQ          Z12, Z11, Z11
+	VPCLMULQDQ      $0x00, 2528(AX), Z11, Z11
+	VPXORQ          Z11, Z3, Z3
+	VBROADCASTI32X4 160(DX), Z11
+	VBROADCASTI32X4 176(DX), Z12
+	VPCLMULQDQ      $0x00, 1824(AX), Z11, Z13
+	VPXORQ          Z13, Z0, Z0
+	VPCLMULQDQ      $0x11, 1824(AX), Z11, Z13
+	VPXORQ          Z13, Z1, Z1
+	VPSHUFD         $0x4e, Z11, Z13
+	VPXORQ          Z13, Z11, Z13
+	VPCLMULQDQ      $0x00, 1952(AX), Z13, Z13
+	VPXORQ          Z13, Z2, Z2
+	VPXORQ          Z12, Z11, Z11
+	VPCLMULQDQ      $0x00, 1888(AX), Z12, Z13
+	VPXORQ          Z13, Z7, Z7
+	VPCLMULQDQ      $0x00, 2080(AX), Z11, Z13
+	VPXORQ          Z13, Z8, Z8
+	VPCLMULQDQ      $0x11, 2080(AX), Z11, Z13
+	VPXORQ          Z13, Z9, Z9
+	VPCLMULQDQ      $0x11, 1888(AX), Z12, Z13
+	VPXORQ          Z13, Z10, Z10
+	VPSHUFD         $0x4e, Z12, Z13
+	VPXORQ          Z13, Z12, Z12
+	VPCLMULQDQ      $0x00, 2016(AX), Z12, Z12
+	VPXORQ          Z12, Z4, Z4
+	VPSHUFD         $0x4e, Z11, Z12
+	VPXORQ          Z12, Z11, Z11
+	VPCLMULQDQ      $0x00, 2144(AX), Z11, Z11
+	VPXORQ          Z11, Z3, Z3
+	VBROADCASTI32X4 192(DX), Z11
+	VBROADCASTI32X4 208(DX), Z12
+	VPCLMULQDQ      $0x00, 1440(AX), Z11, Z13
+	VPXORQ          Z13, Z0, Z0
+	VPCLMULQDQ      $0x11, 1440(AX), Z11, Z13
+	VPXORQ          Z13, Z1, Z1
+	VPSHUFD         $0x4e, Z11, Z13
+	VPXORQ          Z13, Z11, Z13
+	VPCLMULQDQ      $0x00, 1568(AX), Z13, Z13
+	VPXORQ          Z13, Z2, Z2
+	VPXORQ          Z12, Z11, Z11
+	VPCLMULQDQ      $0x00, 1504(AX), Z12, Z13
+	VPXORQ          Z13, Z7, Z7
+	VPCLMULQDQ      $0x00, 1696(AX), Z11, Z13
+	VPXORQ          Z13, Z8, Z8
+	VPCLMULQDQ      $0x11, 1696(AX), Z11, Z13
+	VPXORQ          Z13, Z9, Z9
+	VPCLMULQDQ      $0x11, 1504(AX), Z12, Z13
+	VPXORQ          Z13, Z10, Z10
+	VPSHUFD         $0x4e, Z12, Z13
+	VPXORQ          Z13, Z12, Z12
+	VPCLMULQDQ      $0x00, 1632(AX), Z12, Z12
+	VPXORQ          Z12, Z4, Z4
+	VPSHUFD         $0x4e, Z11, Z12
+	VPXORQ          Z12, Z11, Z11
+	VPCLMULQDQ      $0x00, 1760(AX), Z11, Z11
+	VPXORQ          Z11, Z3, Z3
+	VPXORQ          Z0, Z2, Z2
+	VPXORQ          Z1, Z2, Z2
+	VPSLLDQ         $0x08, Z2, Z11
+	VPXORQ          Z11, Z0, Z0
+	VPSRLDQ         $0x08, Z2, Z2
+	VPXORQ          Z2, Z1, Z1
+	VPXORQ          Z8, Z3, Z2
+	VPXORQ          Z9, Z2, Z2
+	VPSLLDQ         $0x08, Z2, Z3
+	VPXORQ          Z3, Z8, Z3
+	VPSRLDQ         $0x08, Z2, Z2
+	VPXORQ          Z2, Z9, Z2
+	VPXORQ          Z7, Z4, Z4
+	VPXORQ          Z10, Z4, Z4
+	VPSLLDQ         $0x08, Z4, Z8
+	VPXORQ          Z8, Z7, Z7
+	VPSRLDQ         $0x08, Z4, Z4
+	VPXORQ          Z4, Z10, Z4
+	VPXORQ          Z0, Z3, Z3
+	VPXORQ          Z7, Z3, Z3
+	VPXORQ          Z1, Z2, Z2
+	VPXORQ          Z4, Z2, Z2
+	VPXORQ          Z3, Z1, Z1
+	VPXORQ          Z7, Z2, Z2
+	VPCLMULQDQ      $0x01, faestPoly256x4<>+0(SB), Z4, Z3
+	VPSRLDQ         $0x08, Z3, Z7
+	VPXORQ          Z7, Z2, Z2
+	VPSLLDQ         $0x08, Z3, Z3
+	VPXORQ          Z3, Z1, Z1
+	VPCLMULQDQ      $0x00, faestPoly256x4<>+0(SB), Z4, Z3
+	VPXORQ          Z3, Z1, Z1
+	VPCLMULQDQ      $0x01, faestPoly256x4<>+0(SB), Z2, Z3
+	VPSRLDQ         $0x08, Z3, Z4
+	VPXORQ          Z4, Z1, Z1
+	VPSLLDQ         $0x08, Z3, Z3
+	VPXORQ          Z3, Z0, Z0
+	VPCLMULQDQ      $0x00, faestPoly256x4<>+0(SB), Z2, Z2
+	VPXORQ          Z2, Z0, Z0
+	VBROADCASTI32X4 224(DX), Z2
+	VBROADCASTI32X4 240(DX), Z3
+	VPXORQ          Z2, Z0, Z0
+	VPXORQ          Z3, Z1, Z1
+	ADDQ            $+256, DX
+	VMOVDQA64       Z0, Z3
+	VMOVDQA64       Z1, Z4
+	DECQ            CX
+
+	JNZ qsHorner256AVX512_block2 // public: the number of blocks is public
+
+qsHorner256AVX512_noblocks1:
+	MOVQ  BX, CX
+	TESTQ CX, CX
+
+	JZ qsHorner256AVX512_norest3 // public: the number of coefficients is public
+
+qsHorner256AVX512_rest4:
+	VMOVDQU64  (DX), X5
+	VMOVDQU64  16(DX), X6
+	ADDQ       $+32, DX
+	VPCLMULQDQ $0x00, 1440(AX), Z3, Z0
+	VPCLMULQDQ $0x11, 1440(AX), Z3, Z1
+	VPSHUFD    $0x4e, Z3, Z2
+	VPXORQ     Z2, Z3, Z2
+	VPCLMULQDQ $0x00, 1568(AX), Z2, Z2
+	VPXORQ     Z4, Z3, Z3
+	VPCLMULQDQ $0x00, 1504(AX), Z4, Z7
+	VPCLMULQDQ $0x00, 1696(AX), Z3, Z8
+	VPCLMULQDQ $0x11, 1696(AX), Z3, Z9
+	VPCLMULQDQ $0x11, 1504(AX), Z4, Z10
+	VPSHUFD    $0x4e, Z4, Z11
+	VPXORQ     Z11, Z4, Z4
+	VPCLMULQDQ $0x00, 1632(AX), Z4, Z4
+	VPSHUFD    $0x4e, Z3, Z11
+	VPXORQ     Z11, Z3, Z3
+	VPCLMULQDQ $0x00, 1760(AX), Z3, Z3
+	VPXORQ     Z0, Z2, Z2
+	VPXORQ     Z1, Z2, Z2
+	VPSLLDQ    $0x08, Z2, Z11
+	VPXORQ     Z11, Z0, Z0
+	VPSRLDQ    $0x08, Z2, Z2
+	VPXORQ     Z2, Z1, Z1
+	VPXORQ     Z8, Z3, Z2
+	VPXORQ     Z9, Z2, Z2
+	VPSLLDQ    $0x08, Z2, Z3
+	VPXORQ     Z3, Z8, Z3
+	VPSRLDQ    $0x08, Z2, Z2
+	VPXORQ     Z2, Z9, Z2
+	VPXORQ     Z7, Z4, Z4
+	VPXORQ     Z10, Z4, Z4
+	VPSLLDQ    $0x08, Z4, Z8
+	VPXORQ     Z8, Z7, Z7
+	VPSRLDQ    $0x08, Z4, Z4
+	VPXORQ     Z4, Z10, Z4
+	VPXORQ     Z0, Z3, Z3
+	VPXORQ     Z7, Z3, Z3
+	VPXORQ     Z1, Z2, Z2
+	VPXORQ     Z4, Z2, Z2
+	VPXORQ     Z3, Z1, Z1
+	VPXORQ     Z7, Z2, Z2
+	VPCLMULQDQ $0x01, faestPoly256x4<>+0(SB), Z4, Z3
+	VPSRLDQ    $0x08, Z3, Z7
+	VPXORQ     Z7, Z2, Z2
+	VPSLLDQ    $0x08, Z3, Z3
+	VPXORQ     Z3, Z1, Z1
+	VPCLMULQDQ $0x00, faestPoly256x4<>+0(SB), Z4, Z3
+	VPXORQ     Z3, Z1, Z1
+	VPCLMULQDQ $0x01, faestPoly256x4<>+0(SB), Z2, Z3
+	VPSRLDQ    $0x08, Z3, Z4
+	VPXORQ     Z4, Z1, Z1
+	VPSLLDQ    $0x08, Z3, Z3
+	VPXORQ     Z3, Z0, Z0
+	VPCLMULQDQ $0x00, faestPoly256x4<>+0(SB), Z2, Z2
+	VPXORQ     Z2, Z0, Z0
+	VSHUFI64X2 $0x00, Z5, Z5, Z2
+	VSHUFI64X2 $0x00, Z6, Z6, Z3
+	VPXORQ     Z2, Z0, Z0
+	VPXORQ     Z3, Z1, Z1
+	VMOVDQA64  Z0, Z3
+	VMOVDQA64  Z1, Z4
+	DECQ       CX
+
+	JNZ qsHorner256AVX512_rest4 // public: the number of coefficients is public
+
+qsHorner256AVX512_norest3:
+	VMOVDQU64     X3, (SI)
+	VMOVDQU64     X4, 16(SI)
+	VEXTRACTI32X4 $0x01, Z3, X0
+	VEXTRACTI32X4 $0x01, Z4, X1
+	VMOVDQU64     X0, 32(SI)
+	VMOVDQU64     X1, 48(SI)
+	VEXTRACTI32X4 $0x02, Z3, X0
+	VEXTRACTI32X4 $0x02, Z4, X1
+	VMOVDQU64     X0, 64(SI)
+	VMOVDQU64     X1, 80(SI)
+	VEXTRACTI32X4 $0x03, Z3, X0
+	VEXTRACTI32X4 $0x03, Z4, X1
+	VMOVDQU64     X0, 96(SI)
+	VMOVDQU64     X1, 112(SI)
 	VZEROUPPER
 	RET
 

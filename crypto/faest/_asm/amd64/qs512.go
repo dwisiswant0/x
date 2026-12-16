@@ -2,6 +2,8 @@
 package main
 
 import (
+	"fmt"
+
 	. "github.com/mmcloughlin/avo/build"
 	. "github.com/mmcloughlin/avo/operand"
 	. "github.com/mmcloughlin/avo/reg"
@@ -196,11 +198,61 @@ func (g *qsGen) zflush(w fw, dst Mem) {
 	}
 }
 
+// genQSHornerAVX512 emits qsHorner<lambda>AVX512: the evaluation of the ell rows
+// at the 4 points of the proof by Horner's rule, with a point in each lane. It
+// is the vole hash's walk over the rows without the fifth stream, which
+// has the point of 64 bits that the lanes have no room for here. The points are
+// the 32-byte elements at pts, and the sum of lane q goes to y[q], in its
+// lambda/8 bytes.
+func genQSHornerAVX512(lambda int, polys [2]Mem) {
+	// The walk lays out the scratch of the vole hash, which the QS wrapper checks
+	// for by scratchQS. The conversion to uint fails to compile if it is larger.
+	const _ uint = scratchQS - scratchZVH
+
+	name := fmt.Sprintf("qsHorner%dAVX512", lambda)
+	Implement(name)
+	Attributes(NOSPLIT)
+
+	k := &zvoleKernel{
+		lambda: lambda, lb: lambda / 8, scr: loadGP(Param("scratch").Base()), poly: polys,
+		shifts: [2]Mem{}, one: nil, noFifth: true,
+	}
+	pts := loadGP(Param("pts"))
+	rows := loadGP(Param("rows").Base())
+	ell := loadGP(Param("ell"))
+	out := loadGP(Param("y"))
+	labels := newLabels(name)
+
+	var points [4]Mem
+	for q := range points {
+		points[q] = at(pts, 32*q)
+	}
+
+	k.preparePoints(points)
+
+	blocks, rem := GP64(), GP64()
+	MOVQ(ell, blocks)
+	SHRQ(Imm(3), blocks)
+	MOVQ(ell, rem)
+	ANDQ(imm32(7), rem)
+
+	y, _ := k.walk(rows, blocks, rem, false, labels)
+
+	for q := range fourLanes {
+		xstoreExact(lambda, zlane(lambda, y, q), at(out, 32*q))
+	}
+
+	VZEROUPPER()
+	RET()
+}
+
 // genQSAVX512 emits the kernels of the core-avx512 unit.
 func genQSAVX512() {
 	polys := newZPolys()
 
 	for _, lambda := range []int{128, 192, 256} {
+		genQSHornerAVX512(lambda, polys)
+
 		for _, prove := range []bool{true, false} {
 			genSboxFwd(lambda, fourLanes, prove, polys)
 			genSboxInv(lambda, fourLanes, prove, polys)

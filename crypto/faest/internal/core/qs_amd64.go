@@ -225,9 +225,17 @@ func qsSetupAESNI(p *params.Params, s *qsState, chall2 []byte, prove bool, scrat
 
 // qsHornerAESNI is qsHornerGeneric with the evaluation of the rows in
 // assembly. The few products after it stay in Go.
+func qsHornerAESNI(p *params.Params, s *qsState, rows, w, d []byte, prove bool, scratch []byte) {
+	qsHornerWith(false, p, s, rows, w, d, prove, scratch)
+}
+
+// qsHornerWith is qsHornerAESNI, with the kernel of the avx512 tier if wide is
+// set. A flag picks it for the reason that qsRoundWith's does. The scratch that
+// both need is that of scratchQS: the avx512 kernel lays out that of the vole
+// hash, which is smaller.
 //
 //nolint:varnamelen // a port of the cited C, whose names and numbers are kept
-func qsHornerAESNI(p *params.Params, s *qsState, rows, w, d []byte, prove bool, scratch []byte) {
+func qsHornerWith(wide bool, p *params.Params, s *qsState, rows, w, d []byte, prove bool, scratch []byte) {
 	checkQSHorner(p, s, rows, w, d, prove)
 	checkScratchQS(scratch)
 
@@ -239,7 +247,11 @@ func qsHornerAESNI(p *params.Params, s *qsState, rows, w, d []byte, prove bool, 
 
 	var ys [4][32]byte
 
-	qsHornerKernel(p.Lambda, &s.pts, rows, p.Ell, &ys, scratch)
+	if wide {
+		qsHornerKernelAVX512(p.Lambda, &s.pts, rows, p.Ell, &ys, scratch)
+	} else {
+		qsHornerKernel(p.Lambda, &s.pts, rows, p.Ell, &ys, scratch)
+	}
 
 	var y [4]gf.Elem
 	for i := range y {

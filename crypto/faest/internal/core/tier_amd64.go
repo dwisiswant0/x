@@ -55,6 +55,7 @@ var avx512Kernels = func() *kernels {
 	tbl.voleRows = aes.VoleRowsAVX512
 	tbl.leafHash, tbl.voleHash = gf.LeafHashAVX512, gf.VoleHashAVX512
 	tbl.qsRound = qsRoundAVX512
+	tbl.qsHorner = qsHornerAVX512
 
 	return &tbl
 }()

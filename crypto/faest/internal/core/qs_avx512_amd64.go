@@ -12,12 +12,29 @@ import (
 // _asm/amd64/qs512.go, which the tests there check.
 const scratchQS512 = 40960
 
-// The avx512 QS kernels are the S-box kernels of qs_amd64.go on zmm registers:
-// each iteration takes 4 bytes of the circuit, one in each 128-bit lane, as
-// upstream's avx512 build does with LANES 4 (qs.h:652-672). They have the same
-// contracts, except that n is a multiple of 4. Like the aesni kernels, they
-// reduce what they absorbed into s.acc before they return, with the lanes added
-// up, so a call leaves the state as the generic kernel does.
+// The avx512 QS kernels are those of qs_amd64.go on zmm registers, with 4 lanes
+// of 128 bits. The S-box kernels take 4 consecutive bytes of the circuit in an
+// iteration, as upstream's avx512 build does with LANES 4 (qs.h:652-672), and
+// have the same contracts, except that n is a multiple of 4. Like the aesni
+// kernels, they reduce what they absorbed into s.acc before they return, with
+// the lanes added up, so a call leaves the state as the generic kernel does.
+// The Horner kernel has a point in each lane.
+
+// qsHorner128AVX512 and its siblings evaluate the ell rows at the 4 points, one
+// in each lane, and store the lambda/8 bytes of each result in y. They leave
+// the other bytes of y alone. ell is at least 1.
+//
+//go:noescape
+//faest:ct
+func qsHorner128AVX512(pts *[4][32]byte, rows []byte, ell int, y *[4][32]byte, scratch []byte)
+
+//go:noescape
+//faest:ct
+func qsHorner192AVX512(pts *[4][32]byte, rows []byte, ell int, y *[4][32]byte, scratch []byte)
+
+//go:noescape
+//faest:ct
+func qsHorner256AVX512(pts *[4][32]byte, rows []byte, ell int, y *[4][32]byte, scratch []byte)
 
 // qsSboxFwd128PAVX512 and its siblings absorb the S-box constraints of the n
 // bytes at bytes, whose 4 weights are at the indices of widx. P is the prover
@@ -171,6 +188,23 @@ func sboxInvAVX512(p *params.Params, s *qsState, widx *[32]uint16, n int, prove 
 	default:
 		qsSboxInv256VAVX512(s, &s.shifted[0], widx, n, c, conj, scratch)
 	}
+}
+
+// qsHornerKernelAVX512 calls the Horner kernel of lambda.
+func qsHornerKernelAVX512(lambda int, pts *[4][32]byte, rows []byte, ell int, out *[4][32]byte, scratch []byte) {
+	switch lambda {
+	case 128: //nolint:mnd // the supported field sizes
+		qsHorner128AVX512(pts, rows, ell, out, scratch)
+	case 192: //nolint:mnd // as above
+		qsHorner192AVX512(pts, rows, ell, out, scratch)
+	default:
+		qsHorner256AVX512(pts, rows, ell, out, scratch)
+	}
+}
+
+// qsHornerAVX512 is qsHornerAESNI with the rows evaluated at 4 points at once.
+func qsHornerAVX512(p *params.Params, s *qsState, rows, w, d []byte, prove bool, scratch []byte) {
+	qsHornerWith(true, p, s, rows, w, d, prove, scratch)
 }
 
 // qsRoundAVX512 is qsRoundAESNI with the S-boxes on 4 lanes.
