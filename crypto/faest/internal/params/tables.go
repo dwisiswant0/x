@@ -26,6 +26,7 @@ type Tables struct {
 	TreeModuli               []uint16
 
 	wcrtM4R    func() []uint16
+	wcrtGFNI   func() []uint64
 	transposed func() *Transposed
 }
 
@@ -55,6 +56,18 @@ func (t *Tables) Transposed() *Transposed {
 // callers must not modify them.
 func (t *Tables) WCRTM4R() []uint16 {
 	return t.wcrtM4R()
+}
+
+// WCRTGFNI returns the blocks of WCRT for GF2P8AFFINEQB, which libfaest's
+// tables.c lists as w_crt_gfni. WCRT has lambda rows of delta bits, so there
+// are lambda/8 output bytes o and ceil(delta/8) input bytes g, and block
+// o*ng+g, with ng = ceil(delta/8), is the 8 by 8 bit matrix between them: row i
+// of the block is byte g of row 8*o+i of WCRT, and it sits in byte 7-i of the
+// block, where the instruction reads its rows (gfniBlocks in gen_tables.zig).
+// The blocks are derived on first use and shared, and callers must not modify
+// them.
+func (t *Tables) WCRTGFNI() []uint64 {
+	return t.wcrtGFNI()
 }
 
 // The eight table sets. libfaest points EM-128 and EM-256 at the sets of their
@@ -111,12 +124,14 @@ func decodeTables(name string, b []byte, lambda, delta, tau, nMult int) *Tables 
 		MTree:      rdr.u64s("m_tree", words(delta+1)),
 		TreeModuli: rdr.u16s("moduli", tau),
 		wcrtM4R:    nil,
+		wcrtGFNI:   nil,
 		transposed: nil,
 	}
 
 	rdr.done()
 
 	tables.wcrtM4R = sync.OnceValue(func() []uint16 { return m4rOffsets(tables.WCRT, delta) })
+	tables.wcrtGFNI = sync.OnceValue(func() []uint64 { return gfniBlocks(tables.WCRT, lambda, delta) })
 	tables.transposed = sync.OnceValue(func() *Transposed {
 		return &Transposed{
 			F:     transposeBits(tables.F, nMult, lambda),
@@ -154,6 +169,38 @@ func m4rOffsets(matrix []uint64, n int) []uint16 {
 	}
 
 	return offsets
+}
+
+// gfniDim is the number of rows and of columns of a GFNI block, and byteMask
+// selects the 8 bits of a row that a block holds.
+const (
+	gfniDim  = 8
+	byteMask = 0xff
+)
+
+// gfniBlocks returns the blocks of a matrix of outBits rows and inBits columns,
+// as WCRTGFNI describes them (gfniBlocks of gen_tables.zig). The matrix is
+// stored row by row in ceil(inBits/64) words each.
+func gfniBlocks(matrix []uint64, outBits, inBits int) []uint64 {
+	inBytes := (inBits + gfniDim - 1) / gfniDim
+	outBytes := (outBits + gfniDim - 1) / gfniDim
+	blocks := make([]uint64, outBytes*inBytes)
+
+	for idx := range blocks {
+		outByte, inByte := idx/inBytes, idx%inBytes
+
+		for blockRow := range gfniDim {
+			row := gfniDim*outByte + blockRow
+			if row >= outBits {
+				break
+			}
+
+			bits := matrix[row*words(inBits)+inByte/wordBytes] >> (gfniDim * (inByte % wordBytes)) & byteMask
+			blocks[idx] |= bits << (gfniDim * (gfniDim - 1 - blockRow))
+		}
+	}
+
+	return blocks
 }
 
 // transposeBits returns the columns of a matrix of nrows rows and ncols
