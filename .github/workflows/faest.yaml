@@ -87,7 +87,8 @@ jobs:
 
   # Check the tier that Default picks on amd64. TestDefaultTierGODEBUG covers
   # the fallback when a CPU feature is switched off, and every job that tests
-  # the whole module runs it.
+  # the whole module runs it. Some hosted runners have AVX-512, which would
+  # make Default pick avx512, so the job switches AVX512F off to pin aesni.
   test-amd64-tiers:
     runs-on: ubuntu-latest
     defaults:
@@ -102,6 +103,106 @@ jobs:
       - run: go test -run '^TestDefaultTier$' ./internal/core
         env:
           FAEST_WANT_DEFAULT: aesni
+          GODEBUG: cpu.avx512f=off
+
+  # Run the avx512 tier under Intel SDE, which emulates a Sapphire Rapids and a
+  # Skylake-SP CPU on every run, whatever CPU the runner has. The test binaries
+  # are built outside SDE and run inside it, so the compiler
+  # isn't emulated. On a runner without AVX-512, such as an EPYC 7763, SDE
+  # emulates 512-bit instructions at up to a few microseconds each, so this
+  # job runs the kernel-level suite of the avx512 tier and its known-answer
+  # test on the f sets, not the whole module. On a 4-vCPU EPYC 7763 the f sets
+  # took about 70 seconds and reached every kernel of the tier at every
+  # security level, while all twelve sets took about 10 minutes. test-race
+  # runs all twelve natively when its runner has AVX-512.
+  #
+  # -spr models a Sapphire Rapids CPU, which has every feature of the avx512
+  # predicate. -skx models a Skylake-SP CPU, which has AVX-512F, BW, DQ and VL
+  # but not VBMI, VBMI2, VAES, VPCLMULQDQ or GFNI, so it must fall back to
+  # aesni.
+  test-amd64-avx512-sde:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: crypto/faest
+    env:
+      SDE_VERSION: sde-external-10.13.1-2026-07-28-lin
+      SDE_URL: https://downloadmirror.intel.com/924984/sde-external-10.13.1-2026-07-28-lin.tar.xz
+      SDE_MIRROR: https://github.com/ispc/ispc.dependencies/releases/download/sde-external-10.13.1-2026-07-28/sde-external-10.13.1-2026-07-28-lin.tar.xz
+      SDE_SHA256: 94e97d623fec54385686e1e7ba65ebc9941748c05ee451423948334892bf2b50
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: crypto/faest/go.mod
+          cache: false
+      # The cache holds the archive, which the next step checks against
+      # SDE_SHA256 whether it came from the cache or from a download.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/faest-sde
+          key: ${{ env.SDE_VERSION }}-${{ env.SDE_SHA256 }}
+      - name: Fetch SDE
+        run: |
+          archive="$HOME/.cache/faest-sde/sde.tar.xz"
+          mkdir -p "${archive%/*}" "$RUNNER_TEMP/sde"
+          verified() { echo "$SDE_SHA256  $archive" | sha256sum -c --quiet -; }
+          if ! verified 2>/dev/null; then
+            for url in "$SDE_URL" "$SDE_MIRROR"; do
+              curl -fsSL --retry 3 -o "$archive" "$url" && verified && break
+            done
+          fi
+          verified
+          tar -xJf "$archive" -C "$RUNNER_TEMP/sde" --strip-components=1
+          "$RUNNER_TEMP/sde/sde64" -version | head -n 3
+      - name: Build the test binaries
+        run: |
+          go test -c -o "$RUNNER_TEMP/root.test" .
+          go test -c -o "$RUNNER_TEMP/core.test" ./internal/core
+          go test -c -o "$RUNNER_TEMP/cpu.test" ./internal/cpu
+      # The helper skips TestGODEBUGDisablesTier and TestDefaultTierGODEBUG,
+      # which run the test binary again as a child. Pin, which SDE runs on,
+      # sometimes deadlocks as a Go test binary forks or exits; Pin lists the
+      # hang at exit as a known issue:
+      # https://software.intel.com/sites/landingpage/pintool/docs/99850/Pin/doc/README.md
+      # test-race runs both tests natively, but they can catch an avx512
+      # mistake only when its runner has AVX-512.
+      #
+      # Without children, a binary still hangs now and then as it exits, after
+      # it printed its result. The helper therefore kills a run that outlives
+      # its limit, with everything that SDE started, and counts it as a pass if
+      # it printed PASS and no FAIL. The output goes to a file, because a pipe
+      # would stay open as long as a process that SDE started holds it. Each
+      # limit is at least twice the slowest run seen on a hosted runner without
+      # AVX-512.
+      #
+      # The core tests pin GOMAXPROCS to 1: the pool tests expect a Get to
+      # return what the same goroutine Put, which holds only while the
+      # goroutine stays on one P, and they failed under SDE without it.
+      - name: Predicate, kernels, default tier and known-answer test
+        run: |
+          sde() { # sde <cpu> <package> <seconds> [test args]
+            local cpu=$1 pkg=$2 limit=$3 dir=. log="$RUNNER_TEMP/sde.log" rc=0 start=$SECONDS
+            shift 3
+            [ "$pkg" = root ] || dir=internal/$pkg
+            (cd "$dir" && timeout -s KILL "$limit" "$RUNNER_TEMP/sde/sde64" "-$cpu" -- "$RUNNER_TEMP/$pkg.test" \
+              -test.short -test.timeout "$((limit - 30))s" \
+              -test.skip '^(TestGODEBUGDisablesTier|TestDefaultTierGODEBUG)$' "$@") >"$log" 2>&1 || rc=$?
+            pkill -KILL -f "^$RUNNER_TEMP/(sde/|(root|core|cpu)\.test)" || true
+            cat "$log"
+            echo "$pkg.test on -$cpu: $((SECONDS - start))s"
+            if [ "$rc" != 0 ] && grep -aqx PASS "$log" && ! grep -aq '^\(--- \)\?FAIL' "$log"; then
+              echo "::warning::$pkg.test on -$cpu printed PASS, then exited with $rc in SDE"
+              rc=0
+            fi
+            return "$rc"
+          }
+          sde spr cpu 90
+          GOMAXPROCS=1 FAEST_WANT_DEFAULT=avx512 sde spr core 90
+          FAEST_IMPLEMENTATION=avx512 sde spr root 370 -test.run '^TestKAT$/^avx512$/f$'
+          sde skx cpu 90
+          GOMAXPROCS=1 FAEST_WANT_DEFAULT=aesni sde skx core 90
 
   # vet checks each architecture on its own, so that asmdecl sees the assembly
   # of the amd64 and arm64 tiers, and then the purego build. 386 and arm have a
