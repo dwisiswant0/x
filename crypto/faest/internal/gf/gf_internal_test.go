@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"go.dw1.io/x/crypto/faest/internal/faesttest" //nolint:depguard // depguard has no allowlist without a config
+	"go.dw1.io/x/crypto/faest/internal/params"    //nolint:depguard // depguard has no allowlist without a config
 )
 
 // fields lists the fields under test with the low terms of their polynomial,
@@ -288,6 +289,99 @@ func TestSqrt(t *testing.T) {
 				if got := Sqrt(lambda, Mul(lambda, elem, elem)); got != elem {
 					t.Fatalf("Sqrt(%x^2) = %x", elem, got)
 				}
+			}
+		})
+	}
+}
+
+// sqrtBySquaring is the definition of Sqrt that the packed form replaced:
+// elem^(2^(lambda-1)), by lambda-1 squarings.
+func sqrtBySquaring(lambda int, elem Elem) Elem {
+	for range lambda - 1 {
+		elem = Mul(lambda, elem, elem)
+	}
+
+	return elem
+}
+
+func TestSqrtMatchesSquarings(t *testing.T) {
+	t.Parallel()
+
+	for _, lambda := range lambdas {
+		t.Run(fmt.Sprintf("lambda%d", lambda), func(t *testing.T) {
+			t.Parallel()
+
+			rng := newRNG(t)
+
+			var ones Elem
+
+			for i := range lambda {
+				ones[i/64] |= 1 << (i % 64)
+			}
+
+			inputs := []Elem{
+				{}, {1}, {2}, {3}, ones, {1 << 63}, {0, 1}, {0, 1 << 63},
+				{0x5555555555555555, 0x5555555555555555, 0x5555555555555555, 0x5555555555555555},
+				{0xaaaaaaaaaaaaaaaa, 0xaaaaaaaaaaaaaaaa, 0xaaaaaaaaaaaaaaaa, 0xaaaaaaaaaaaaaaaa},
+				sqrtX(lambda),
+			}
+
+			// Every single coefficient, so each of the pack's bit moves is hit.
+			for i := range lambda {
+				var elem Elem
+
+				elem[i/64] = 1 << (i % 64)
+				inputs = append(inputs, elem)
+			}
+
+			for range 200 {
+				inputs = append(inputs, randElem(rng, lambda))
+			}
+
+			for _, elem := range inputs {
+				want := sqrtBySquaring(lambda, elem)
+				if got := Sqrt(lambda, elem); got != want {
+					t.Fatalf("Sqrt(%x) = %x, want %x", elem, got, want)
+				}
+			}
+
+			// Limbs above lambda/64 are ignored, as in Mul.
+			for range 20 {
+				elem := randElem(rng, lambda)
+				dirty := elem
+
+				for i := lambda / 64; i < len(dirty); i++ {
+					dirty[i] = rng.Uint64()
+				}
+
+				if got, want := Sqrt(lambda, dirty), Sqrt(lambda, elem); got != want {
+					t.Fatalf("Sqrt with dirty unused limbs = %x, want %x", got, want)
+				}
+			}
+		})
+	}
+}
+
+// TestSqrtX pins the literals of sqrtX to the QS_SQRTZ row of libfaest's
+// qs_constants.h, as decoded by package params, and to their meaning.
+func TestSqrtX(t *testing.T) {
+	t.Parallel()
+
+	const sqrtzRow = 16 // QS_SQRTZ
+
+	qsc := params.QSConstants()
+
+	for _, lambda := range lambdas {
+		t.Run(fmt.Sprintf("lambda%d", lambda), func(t *testing.T) {
+			t.Parallel()
+
+			if got, want := sqrtX(lambda), Elem(qsc.Const[lambda/64-2][sqrtzRow]); got != want {
+				t.Errorf("sqrtX = %#x, want QS_SQRTZ %#x", got, want)
+			}
+
+			// The square of sqrt(x) is x, which is the element Elem{2}.
+			if got := Mul(lambda, sqrtX(lambda), sqrtX(lambda)); got != (Elem{2}) {
+				t.Errorf("sqrtX^2 = %#x, want x", got)
 			}
 		})
 	}

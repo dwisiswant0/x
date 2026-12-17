@@ -352,15 +352,62 @@ func Mul(lambda int, lhs, rhs Elem) Elem {
 	return res
 }
 
-// Sqrt returns the square root of elem in GF(2^lambda), which is
-// elem^(2^(lambda-1)). Squaring is a bijection of order lambda, so lambda-1
-// squarings invert it. The loop count depends only on the public lambda.
-func Sqrt(lambda int, elem Elem) Elem {
-	limbs(lambda) // The loop runs zero times for lambda <= 1, so Mul would not catch it.
+// evenBits gathers the bits of word at even positions into the low 32 bits:
+// bit 2i of word becomes bit i of the result, and the bits at odd positions
+// are dropped. It ports even_bits64 (src/faest/bits.h:109).
+//
+//nolint:mnd // The masks and shifts of the bit gather are the algorithm.
+//faest:ct
+func evenBits(word uint64) uint64 {
+	word &= 0x5555555555555555
+	word = (word | word>>1) & 0x3333333333333333
+	word = (word | word>>2) & 0x0f0f0f0f0f0f0f0f
+	word = (word | word>>4) & 0x00ff00ff00ff00ff
+	word = (word | word>>8) & 0x0000ffff0000ffff
 
-	for range lambda - 1 {
-		elem = Mul(lambda, elem, elem)
+	return (word | word>>16) & math.MaxUint32
+}
+
+// sqrtX returns the square root of x in GF(2^lambda), which is
+// x^(2^(lambda-1)), for lambda 128, 192 or 256, and panics for any other
+// lambda. It is the QS_SQRTZ row of qs_constants.h, kept as literals so that
+// gf doesn't depend on the tables in package params; TestSqrtX pins them to
+// that row.
+//
+//nolint:mnd // The field sizes are the definition of the supported set.
+func sqrtX(lambda int) Elem {
+	switch lambda {
+	case 128:
+		return Elem{0x6db6db6db6db6da4, 0x2492492492492492}
+	case 192:
+		return Elem{0xdb6db6db6db6db27, 0x24924924b6db6db6, 0x9249249249249249}
+	case 256:
+		return Elem{0x0000000000000313, 0x4000000000000000, 0, 0xc000000000000000}
+	default:
+		panic("gf: unsupported field size")
+	}
+}
+
+// Sqrt returns the square root of elem in GF(2^lambda), for lambda 128, 192
+// or 256. Squaring maps x^i to x^(2i) and is linear, so the root of
+// sum(a_i x^i) is sum(a_(2i) x^i) + sqrt(x) * sum(a_(2i+1) x^i). Sqrt packs
+// the even and the odd coefficients into one half-width element each and
+// does that sum with one Mul. The limbs above lambda/64 of elem are ignored
+// and those of the result are zero. It ports fe_sqrt_bytes
+// (src/faest/fast/qs.h:495-510).
+func Sqrt(lambda int, elem Elem) Elem {
+	var even, odd Elem
+
+	for i := range limbs(lambda) {
+		shift := uint(i&1) * halfBits // Two limbs fill one packed limb.
+		even[i/2] |= evenBits(elem[i]) << shift
+		odd[i/2] |= evenBits(elem[i]>>1) << shift
 	}
 
-	return elem
+	res := Mul(lambda, odd, sqrtX(lambda))
+	for i := range res {
+		res[i] ^= even[i]
+	}
+
+	return res
 }
