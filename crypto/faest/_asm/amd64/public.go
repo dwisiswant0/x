@@ -13,8 +13,8 @@ import (
 // so the generator emits the reason as a comment before the jump and
 // postProcess moves it there. Everything the post-pass finds wrong fails
 // generation, so a kernel never reaches a .s file with a branch or an opmask
-// that nobody justified or an instruction that the tier's CPU predicate
-// doesn't cover.
+// that nobody justified or an instruction that the CPU predicate of the
+// narrowest tier that uses the file doesn't cover.
 
 const (
 	publicPrefix   = "// public:"

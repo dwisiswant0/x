@@ -4,8 +4,8 @@
 // once per unit, with -out naming the file. avo prints the assembly. The
 // generator then post-processes the file (see postProcess), which puts the
 // "// public:" reason of every conditional branch on its line and refuses the
-// instructions that the CPU predicate of the tier that owns the file doesn't
-// allow.
+// instructions that the CPU predicate of the narrowest tier that uses the file
+// doesn't allow.
 //
 // The Go declarations of the kernels are hand-written next to the .s files,
 // because avo would print the ctcheck marker as "// faest:ct", which ctcheck
@@ -48,13 +48,15 @@ const (
 type unit struct {
 	pkg  string   // the leaf package that holds the stubs
 	path string   // the file, relative to the module root
-	isas []string // the instruction sets of the CPU predicate of the tier that owns the file
+	isas []string // the instruction sets of the CPU predicate of the narrowest tier that uses the file
 	gen  func()
 }
 
 // units maps the -unit flag to its generated file. The isas of a unit come
 // from the same feature list as the usable predicate of its tier, so a kernel
-// can't use an instruction that the predicate doesn't check for.
+// can't use an instruction that the predicate doesn't check for. A file that
+// two tiers use takes the predicate of the narrower one, as the keccak-avx512
+// unit does: the aesni_avx512 and avx512 tiers both use it.
 //
 //nolint:gochecknoglobals // a read-only registry, as the tier tables are
 var units = map[string]unit{
@@ -64,7 +66,8 @@ var units = map[string]unit{
 	},
 	"keccak": {pkg: keccakPkg, path: "internal/keccak/keccak_amd64.s", isas: cpu.AESNI().ISAs(), gen: genKeccak},
 	"keccak-avx512": {
-		pkg: keccakPkg, path: "internal/keccak/keccak_avx512_amd64.s", isas: cpu.AVX512().ISAs(), gen: genKeccakAVX512,
+		pkg: keccakPkg, path: "internal/keccak/keccak_avx512_amd64.s",
+		isas: cpu.AESNIAVX512().ISAs(), gen: genKeccakAVX512,
 	},
 	"linalg": {pkg: "linalg", path: "internal/linalg/linalg_amd64.s", isas: cpu.AESNI().ISAs(), gen: genLinalg},
 	"gf":     {pkg: "gf", path: "internal/gf/gf_amd64.s", isas: cpu.AESNI().ISAs(), gen: genGF},

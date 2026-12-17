@@ -21,10 +21,11 @@ const childEnv = "FAEST_CPU_TEST_CHILD"
 
 // Tier names, as libfaest spells them.
 const (
-	tierAVX512   = "avx512"
-	tierAESNI    = "aesni"
-	tierNEONAES  = "neon_aes"
-	tierNEONSHA3 = "neon_sha3"
+	tierAVX512      = "avx512"
+	tierAESNIAVX512 = "aesni_avx512"
+	tierAESNI       = "aesni"
+	tierNEONAES     = "neon_aes"
+	tierNEONSHA3    = "neon_sha3"
 )
 
 func TestMain(m *testing.M) {
@@ -62,7 +63,7 @@ func childReport(set Set, isa string) string {
 func archSets() (map[string]Set, bool) {
 	switch runtime.GOARCH {
 	case "amd64":
-		return map[string]Set{tierAVX512: AVX512(), tierAESNI: AESNI()}, true
+		return map[string]Set{tierAVX512: AVX512(), tierAESNIAVX512: AESNIAVX512(), tierAESNI: AESNI()}, true
 	case "arm64":
 		return map[string]Set{tierNEONAES: NEONAES(), tierNEONSHA3: NEONSHA3()}, true
 	}
@@ -81,6 +82,11 @@ func TestUsableMatchesXSys(t *testing.T) {
 		{
 			tierAESNI, AESNI(),
 			xcpu.X86.HasAES && xcpu.X86.HasPCLMULQDQ && xcpu.X86.HasBMI2 && xcpu.X86.HasPOPCNT && xcpu.X86.HasAVX2,
+		},
+		{
+			tierAESNIAVX512, AESNIAVX512(),
+			xcpu.X86.HasAES && xcpu.X86.HasPCLMULQDQ && xcpu.X86.HasBMI2 && xcpu.X86.HasPOPCNT && xcpu.X86.HasAVX2 &&
+				xcpu.X86.HasAVX512F && xcpu.X86.HasAVX512BW && xcpu.X86.HasAVX512DQ && xcpu.X86.HasAVX512VL,
 		},
 		{
 			tierAVX512, AVX512(),
@@ -121,7 +127,8 @@ func TestUsableMatchesXSys(t *testing.T) {
 //nolint:paralleltest // it writes the x/sys feature flags, which parallel tests read
 func TestUsableFollowsEveryFeature(t *testing.T) {
 	sets := map[string]Set{
-		tierAVX512: AVX512(), tierAESNI: AESNI(), tierNEONAES: NEONAES(), tierNEONSHA3: NEONSHA3(),
+		tierAVX512: AVX512(), tierAESNIAVX512: AESNIAVX512(), tierAESNI: AESNI(),
+		tierNEONAES: NEONAES(), tierNEONSHA3: NEONSHA3(),
 	}
 
 	for name, set := range sets {
@@ -162,6 +169,13 @@ func TestISAs(t *testing.T) {
 			tierAESNI, AESNI(),
 			[]string{
 				"AES", "AVX", "AVX2", "BMI2", "CMOV", "PCLMULQDQ", "POPCNT", "SSE", "SSE2", "SSE3", "SSE4.1", "SSSE3",
+			},
+		},
+		{
+			tierAESNIAVX512, AESNIAVX512(),
+			[]string{
+				"AES", "AVX", "AVX2", "AVX512BW", "AVX512DQ", "AVX512F", "AVX512VL", "BMI2", "CMOV", "PCLMULQDQ", "POPCNT",
+				"SSE", "SSE2", "SSE3", "SSE4.1", "SSSE3",
 			},
 		},
 		{
