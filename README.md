@@ -5,6 +5,7 @@ A collection of Go hacks maintained by [**@dwisiswant0**](https://github.com/dwi
 ## Catalogs
 
 - [cast](cast): functions to convert between different types. [[docs](https://go.dw1.io/x/cast?godoc=1)]
+- [crypto/faest](crypto/faest): FAEST post-quantum digital signatures in pure Go. [[docs](https://go.dw1.io/x/crypto/faest?godoc=1)]
 - [exp](exp): contains experimental and/or unstable APIs. [[docs](https://go.dw1.io/x/exp?godoc=1)]
 	- [exp/file](exp/file): an `os.File`-compatible API that prefers memory-mapped. [[docs](https://go.dw1.io/x/exp/file?godoc=1)]
 	- [exp/gctuner](exp/gctuner): a lightweight GC tuning helper based on a heap. [[docs](https://go.dw1.io/x/exp/gctuner?godoc=1)]
