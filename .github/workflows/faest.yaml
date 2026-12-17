@@ -199,8 +199,8 @@ jobs:
             return "$rc"
           }
           sde spr cpu 90
-          GOMAXPROCS=1 FAEST_WANT_DEFAULT=avx512 sde spr core 90
-          FAEST_IMPLEMENTATION=avx512 sde spr root 370 -test.run '^TestKAT$/^avx512$/f$'
+          GOMAXPROCS=1 FAEST_WANT_DEFAULT=avx512 sde spr core 100
+          FAEST_IMPLEMENTATION=avx512 sde spr root 460 -test.run '^TestKAT$/^avx512$/f$'
           sde skx cpu 90
           GOMAXPROCS=1 FAEST_WANT_DEFAULT=aesni sde skx core 90
 

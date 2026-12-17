@@ -27,8 +27,8 @@ func genQS() {
 		genLinEM(lambda, polys)
 
 		for _, prove := range []bool{true, false} {
-			genSboxFwd(lambda, prove, polys)
-			genSboxInv(lambda, prove, polys)
+			genSboxFwd(lambda, oneLane, prove, polys)
+			genSboxInv(lambda, oneLane, prove, polys)
 			genKeySched(lambda, prove, polys)
 		}
 	}
@@ -178,13 +178,23 @@ const (
 	qcSbox8  = 15
 )
 
+// The numbers of lanes that a kernel runs: one byte of the circuit at a time on
+// xmm registers, or four on zmm registers, one in each 128-bit lane.
+const (
+	oneLane   = 1
+	fourLanes = 4
+)
+
 // qsGen emits the field arithmetic of one QS kernel. Every element lives in a
-// 32-byte slot of the scratch, which the generator hands out in order: the
-// kernel loops over bytes at run time, so the slots are reused by every byte,
-// and no register is live across the products. An element is the tags of a
-// byte, or a coefficient of a polynomial in delta.
+// slot of the scratch, which the generator hands out in order: the kernel loops
+// over bytes at run time, so the slots are reused by every byte, and no
+// register is live across the products. An element is the tags of a byte, or a
+// coefficient of a polynomial in delta. With four lanes it is the elements of
+// four bytes, one in each lane of a zmm register, and the accumulators add the
+// lanes up when they are flushed.
 type qsGen struct {
 	lambda int
+	lanes  int
 	prove  bool
 	polys  [2]Mem
 	scr    GPVirtual
@@ -196,74 +206,181 @@ type qsGen struct {
 }
 
 // newQSGen starts a kernel that works in scratch from offset 0.
-func newQSGen(lambda int, prove bool, polys [2]Mem, scr, sp GPVirtual) *qsGen {
+func newQSGen(lambda, lanes int, prove bool, polys [2]Mem, scr, sp GPVirtual) *qsGen {
 	g := new(qsGen)
-	g.lambda, g.prove, g.polys, g.scr, g.sp = lambda, prove, polys, scr, sp
-	g.tmp = fk{at: at(scr, g.alloc(fkSize))}
-	g.accOff = g.alloc(8 * fwSize)
-	g.maskAt = g.alloc(8 * 16)
+	g.lambda, g.lanes, g.prove, g.polys, g.scr, g.sp = lambda, lanes, prove, polys, scr, sp
+	g.tmp = fk{at: at(scr, g.alloc(g.fkBytes()))}
+	g.accOff = g.alloc(8 * g.fwBytes())
+	g.maskAt = g.alloc(8 * g.vecBytes())
 
 	return g
 }
 
-// fwSize is the bytes of an fw in memory: 9 vectors.
-const fwSize = 9 * 16
+// vecBytes is the bytes of a vector of an element: 16 for one lane, 64 for four.
+func (g *qsGen) vecBytes() int { return 16 * g.lanes }
+
+// fwBytes is the bytes of an fw in memory: 9 vectors.
+func (g *qsGen) fwBytes() int { return 9 * g.vecBytes() }
+
+// fkBytes is the bytes of an fk in memory: 6 vectors.
+func (g *qsGen) fkBytes() int { return 6 * g.vecBytes() }
+
+// slotBytes is the bytes of an element in memory: the lo vector, and for
+// lambda above 128 the hi vector. One lane keeps 32 bytes for either, as
+// storeFull writes them.
+func (g *qsGen) slotBytes() int {
+	if g.lanes == oneLane || g.lambda > 128 {
+		return 2 * g.vecBytes()
+	}
+
+	return g.vecBytes()
+}
 
 func (g *qsGen) alloc(n int) int {
+	limit := scratchQS
+	if g.lanes == fourLanes {
+		limit = scratchQS512
+	}
+
 	off := g.next
 	g.next += n
 
-	if g.next > scratchQS {
-		panic(fmt.Sprintf("qs: a kernel needs %d bytes of scratch, scratchQS is %d", g.next, scratchQS))
+	if g.next > limit {
+		panic(fmt.Sprintf("qs: a kernel needs %d bytes of scratch, the limit is %d", g.next, limit))
 	}
 
 	return off
 }
 
-// slot returns a new 32-byte slot.
-func (g *qsGen) slot() int { return g.alloc(fvSize) }
+// slot returns a new slot.
+func (g *qsGen) slot() int { return g.alloc(g.slotBytes()) }
 
-func (g *qsGen) ld(slot int) fv { return loadFull(g.lambda, at(g.scr, slot)) }
+func (g *qsGen) ld(slot int) fv {
+	if g.lanes == fourLanes {
+		return fv(zloadFull(g.lambda, at(g.scr, slot)))
+	}
+
+	return loadFull(g.lambda, at(g.scr, slot))
+}
 
 // put stores a in a new slot and returns it.
 func (g *qsGen) put(a fv) int {
 	s := g.slot()
-	storeFull(g.lambda, a, at(g.scr, s))
+
+	if g.lanes == fourLanes {
+		zstoreFv(g.lambda, zfv(a), at(g.scr, s))
+	} else {
+		storeFull(g.lambda, a, at(g.scr, s))
+	}
 
 	return s
 }
 
-func (g *qsGen) fkSlot() fk { return fk{at: at(g.scr, g.alloc(fkSize))} }
+func (g *qsGen) fkSlot() fk { return fk{at: at(g.scr, g.alloc(g.fkBytes()))} }
+
+// prepare writes the fk of a to dst.
+func (g *qsGen) prepare(a fv, dst fk) {
+	if g.lanes == fourLanes {
+		zfkPrepare(g.lambda, zfv(a), zfk(dst))
+
+		return
+	}
+
+	fkPrepare(g.lambda, a, dst)
+}
+
+// xor returns a^b.
+func (g *qsGen) xor(a, b fv) fv {
+	if g.lanes == fourLanes {
+		switch {
+		case a.lo == nil:
+			return b
+		case b.lo == nil:
+			return a
+		}
+
+		return fv(zxorFv(g.lambda, zfv(a), zfv(b)))
+	}
+
+	return xorFv(g.lambda, a, b)
+}
+
+// zero returns the zero element. With four lanes it is no register at all, the
+// identity of xor: avo takes VPXORQ of a register with itself to read it, so
+// the register would stay live from the start of the kernel, round its loop.
+func (g *qsGen) zero() fv {
+	if g.lanes == fourLanes {
+		return fv{lo: nil, hi: nil}
+	}
+
+	return zeroFv(g.lambda)
+}
+
+// mulAdd adds the product of a and b to acc.
+func (g *qsGen) mulAdd(acc *fw, a fv, b fk) {
+	if g.lanes == fourLanes {
+		zmulAdd(g.lambda, (*zfw)(acc), zfv(a), zfk(b))
+
+		return
+	}
+
+	mulAdd(g.lambda, acc, a, b)
+}
+
+// reduce returns the reduced sum of the products in acc.
+func (g *qsGen) reduce(acc fw) fv {
+	if g.lanes == fourLanes {
+		return fv(zreduce(g.lambda, zfw(acc), g.polys[0], g.polys[1]))
+	}
+
+	return reduce(g.lambda, acc, g.polys[0], g.polys[1])
+}
 
 // mulK returns a*k.
-func (g *qsGen) mulK(a fv, k fk) fv { return mulFv(g.lambda, a, k, g.polys[0], g.polys[1]) }
+func (g *qsGen) mulK(a fv, k fk) fv {
+	var acc fw
+
+	g.mulAdd(&acc, a, k)
+
+	return g.reduce(acc)
+}
 
 // mulS returns the slot of the product of the elements in slots a and b.
 func (g *qsGen) mulS(a, b int) int {
-	fkPrepare(g.lambda, g.ld(b), g.tmp)
+	g.prepare(g.ld(b), g.tmp)
 
 	return g.put(g.mulK(g.ld(a), g.tmp))
 }
 
 // addS returns the slot of the sum of the elements in slots a and b.
-func (g *qsGen) addS(a, b int) int { return g.put(xorFv(g.lambda, g.ld(a), g.ld(b))) }
+func (g *qsGen) addS(a, b int) int { return g.put(g.xor(g.ld(a), g.ld(b))) }
 
 // sums returns the slot of the sum of the elements in the slots.
 func (g *qsGen) sums(slots ...int) int {
 	r := g.ld(slots[0])
 	for _, s := range slots[1:] {
-		r = xorFv(g.lambda, r, g.ld(s))
+		r = g.xor(r, g.ld(s))
 	}
 
 	return g.put(r)
 }
 
 // constFk prepares the constant at p+off, which is lambda/8 bytes, as a factor.
+// With four lanes it is the same in each.
 func (g *qsGen) constFk(p GPVirtual, off int) fk {
 	k := g.fkSlot()
-	fkPrepare(g.lambda, loadExact(g.lambda, at(p, off)), k)
+	g.prepare(g.constant(at(p, off)), k)
 
 	return k
+}
+
+// constant returns the lambda/8 bytes at m as an element, in every lane.
+func (g *qsGen) constant(m Mem) fv {
+	if g.lanes == fourLanes {
+		return fv(zbroadcastExact(g.lambda, m))
+	}
+
+	return loadExact(g.lambda, m)
 }
 
 // qpoly is a polynomial in delta by the slots of its coefficients. A
@@ -354,6 +471,27 @@ func (g *qsGen) polyAdd(a, b qpoly, d int) qpoly {
 	return r
 }
 
+// masksOf stores the masks of the bits of the value of the circuit byte at p,
+// or of the value that the affine map of the S-box takes it to. The byte is
+// secret, so the masks come from shifts and no branch or address depends on it.
+// With four lanes it is the masks of the 4 bytes that follow p.
+func (g *qsGen) masksOf(p GPVirtual, affine bool) {
+	if g.lanes == fourLanes {
+		g.zmasksOf(p, affine)
+
+		return
+	}
+
+	v := GP32()
+	MOVBLZX(at(p, 256), v)
+
+	if affine {
+		v = affineValue(v)
+	}
+
+	g.masks(v)
+}
+
 // masks stores the 8 masks of the bits of the byte in v, which is secret.
 // Bit b of the byte becomes a vector of all ones or all zeros.
 func (g *qsGen) masks(v GPVirtual) {
@@ -378,38 +516,61 @@ func (g *qsGen) masks(v GPVirtual) {
 // selectSum returns the sum of the 8 table entries, which are 32 bytes apart
 // from tbl, whose bit of the byte is set. The masks of the byte are in scratch.
 func (g *qsGen) selectSum(tbl Mem) int {
-	r := zeroFv(g.lambda)
+	r := g.zero()
 
 	for b := range 8 {
-		x := loadFull(g.lambda, tbl.Offset(32*b))
-		VPAND(at(g.scr, g.maskAt+16*b), x.lo, x.lo)
-
-		if g.lambda > 128 {
-			VPAND(at(g.scr, g.maskAt+16*b), x.hi, x.hi)
-		}
-
-		r = xorFv(g.lambda, r, x)
+		r = g.xor(r, g.selected(tbl.Offset(32*b), b))
 	}
 
 	return g.put(r)
+}
+
+// selected returns the table entry at m if bit b of the byte is set, and zero
+// if not. The masks of the byte are in scratch.
+func (g *qsGen) selected(m Mem, b int) fv {
+	if g.lanes == fourLanes {
+		return fv(g.zselected(m, b))
+	}
+
+	x := loadFull(g.lambda, m)
+	VPAND(at(g.scr, g.maskAt+16*b), x.lo, x.lo)
+
+	if g.lambda > 128 {
+		VPAND(at(g.scr, g.maskAt+16*b), x.hi, x.hi)
+	}
+
+	return x
 }
 
 // absorb adds the element in slot a times kw to accumulator j.
 func (g *qsGen) absorb(j, a int, kw fk) {
 	var acc fw
 
-	mulAdd(g.lambda, &acc, g.ld(a), kw)
+	g.mulAdd(&acc, g.ld(a), kw)
 
 	for i, v := range acc.vectors() {
 		if v == nil {
 			continue
 		}
 
-		at := at(g.scr, g.accOff+fwSize*j+16*i)
-		t := load(at)
-		VPXOR(v, t, t)
-		VMOVDQU(t, at)
+		g.xorInto(at(g.scr, g.accOff+g.fwBytes()*j+g.vecBytes()*i), v)
 	}
+}
+
+// xorInto XORs v into the vector in memory at m.
+func (g *qsGen) xorInto(m Mem, v VecVirtual) {
+	if g.lanes == fourLanes {
+		t := ZMM()
+		VMOVDQU64(m, t)
+		VPXORQ(v, t, t)
+		VMOVDQU64(t, m)
+
+		return
+	}
+
+	t := load(m)
+	VPXOR(v, t, t)
+	VMOVDQU(t, m)
 }
 
 // vectors lists the 9 vectors of an fw in memory order.
@@ -419,11 +580,22 @@ func (w fw) vectors() [9]VecVirtual {
 
 // zeroAcc clears the accumulators in js.
 func (g *qsGen) zeroAcc(js ...int) {
-	z := zeroV()
+	var z VecVirtual
+	if g.lanes == fourLanes {
+		z = zzero()
+	} else {
+		z = zeroV()
+	}
 
 	for _, j := range js {
 		for i := range 9 {
-			VMOVDQU(z, at(g.scr, g.accOff+fwSize*j+16*i))
+			m := at(g.scr, g.accOff+g.fwBytes()*j+g.vecBytes()*i)
+
+			if g.lanes == fourLanes {
+				VMOVDQU64(z, m)
+			} else {
+				VMOVDQU(z, m)
+			}
 		}
 	}
 }
@@ -448,13 +620,32 @@ func (g *qsGen) flush(j int) {
 
 	for i, p := range vecs {
 		if used[i] {
-			*p = load(at(g.scr, g.accOff+fwSize*j+16*i))
+			*p = g.loadVec(at(g.scr, g.accOff+g.fwBytes()*j+g.vecBytes()*i))
 		}
 	}
 
-	r := reduce(g.lambda, w, g.polys[0], g.polys[1])
 	dst := stateMem(g.sp, "acc").Offset(32 * j)
+
+	if g.lanes == fourLanes {
+		g.zflush(w, dst)
+
+		return
+	}
+
+	r := g.reduce(w)
 	storeFull(g.lambda, xorFv(g.lambda, r, loadFull(g.lambda, dst)), dst)
+}
+
+// loadVec returns the vector at m.
+func (g *qsGen) loadVec(m Mem) VecVirtual {
+	if g.lanes == fourLanes {
+		v := ZMM()
+		VMOVDQU64(m, v)
+
+		return v
+	}
+
+	return load(m)
 }
 
 // consts holds the prepared constants of the field's tower (qs_init_constants,
@@ -488,11 +679,11 @@ func (g *qsGen) conjAll(tag func(int) fv, k consts) [8]int {
 	var u [8]int
 
 	for j := range u {
-		r := zeroFv(g.lambda)
+		r := g.zero()
 
 		for i := range 8 {
 			if rows[j]>>i&1 == 1 {
-				r = xorFv(g.lambda, r, tag(i))
+				r = g.xor(r, tag(i))
 			}
 		}
 
@@ -502,15 +693,15 @@ func (g *qsGen) conjAll(tag func(int) fv, k consts) [8]int {
 	var a, a1 [4]int
 
 	for i := range a {
-		a[i] = g.put(xorFv(g.lambda, g.ld(u[2*i]), g.mulK(g.ld(u[2*i+1]), k.omega)))
+		a[i] = g.put(g.xor(g.ld(u[2*i]), g.mulK(g.ld(u[2*i+1]), k.omega)))
 		a1[i] = g.addS(a[i], u[2*i+1])
 	}
 
 	var b [2][4]int
 
 	for h := range b {
-		b[h][0] = g.put(xorFv(g.lambda, g.ld(a[2*h]), g.mulK(g.ld(a[2*h+1]), k.delta)))
-		b[h][1] = g.put(xorFv(g.lambda, g.ld(a1[2*h]), g.mulK(g.ld(a1[2*h+1]), k.delta2)))
+		b[h][0] = g.put(g.xor(g.ld(a[2*h]), g.mulK(g.ld(a[2*h+1]), k.delta)))
+		b[h][1] = g.put(g.xor(g.ld(a1[2*h]), g.mulK(g.ld(a1[2*h+1]), k.delta2)))
 		b[h][2] = g.addS(b[h][0], a[2*h+1])
 		b[h][3] = g.addS(b[h][1], a1[2*h+1])
 	}
@@ -518,7 +709,7 @@ func (g *qsGen) conjAll(tag func(int) fv, k consts) [8]int {
 	var x [8]int
 
 	for i := range 4 {
-		x[i] = g.put(xorFv(g.lambda, g.ld(b[0][i]), g.mulK(g.ld(b[1][i]), k.gamma[i])))
+		x[i] = g.put(g.xor(g.ld(b[0][i]), g.mulK(g.ld(b[1][i]), k.gamma[i])))
 		x[i+4] = g.addS(x[i], b[1][i])
 	}
 
@@ -552,10 +743,10 @@ func (g *qsGen) affine(tag func(int) fv, delta Mem) [8]int {
 	var r [8]int
 
 	for i := range r {
-		t := xorFv(g.lambda, xorFv(g.lambda, tag((i+7)%8), tag((i+5)%8)), tag((i+2)%8))
+		t := g.xor(g.xor(tag((i+7)%8), tag((i+5)%8)), tag((i+2)%8))
 
 		if !g.prove && (i == 0 || i == 2) {
-			t = xorFv(g.lambda, t, loadFull(g.lambda, delta))
+			t = g.xor(t, g.element(delta))
 		}
 
 		r[i] = g.put(t)
@@ -588,8 +779,29 @@ func (g *qsGen) slotTags(s [8]int) func(int) fv {
 	return func(i int) fv { return g.ld(s[i]) }
 }
 
-// memTags returns the loader of the 8 tags of the circuit byte at p.
+// element returns the 32 bytes at m, which hold an element of the field, as an
+// element of every lane.
+func (g *qsGen) element(m Mem) fv {
+	if g.lanes == fourLanes {
+		return fv(zbroadcastFull(g.lambda, m))
+	}
+
+	return loadFull(g.lambda, m)
+}
+
+// memTags returns the loader of the 8 tags of the circuit byte at p. With four
+// lanes it is those of the 4 bytes that follow p, 257 bytes apart. Each tag
+// is a gather of 4 loads, so they go to slots once, which the loader reads.
 func (g *qsGen) memTags(p GPVirtual) func(int) fv {
+	if g.lanes == fourLanes {
+		var s [8]int
+		for i := range s {
+			s[i] = g.put(fv(zgatherElems(g.lambda, laneAt(p, 32*i))))
+		}
+
+		return g.slotTags(s)
+	}
+
 	return func(i int) fv { return loadFull(g.lambda, at(p, 32*i)) }
 }
 
@@ -601,10 +813,15 @@ func (g *qsGen) weightAt(idx GPVirtual) Mem {
 	return atIdx(base, idx, 0)
 }
 
-// loadWeight returns the weight whose index is the 16-bit value at m.
-func (g *qsGen) loadWeight(m Mem) fv {
+// loadWeight returns the weight whose index is the 16-bit value at m. With four
+// lanes it takes one index from each address of m(q), which is lane q's.
+func (g *qsGen) loadWeight(m func(q int) Mem) fv {
+	if g.lanes == fourLanes {
+		return fv(g.zloadWeight(m))
+	}
+
 	idx := GP64()
-	MOVWQZX(m, idx)
+	MOVWQZX(m(0), idx)
 	SHLQ(imm(5), idx)
 
 	return loadFull(g.lambda, g.weightAt(idx))
@@ -620,10 +837,10 @@ func (g *qsGen) sboxPoly(conj [8]qpoly, pairK [8]fk, pair GPVirtual) qpoly {
 
 		var acc fw
 
-		mulAdd(g.lambda, &acc, g.ld(conj[2*i+1][0]), pairK[2*i])
-		mulAdd(g.lambda, &acc, g.ld(conj[2*i][0]), pairK[2*i+1])
+		g.mulAdd(&acc, g.ld(conj[2*i+1][0]), pairK[2*i])
+		g.mulAdd(&acc, g.ld(conj[2*i][0]), pairK[2*i+1])
 
-		sum1[i] = qpoly{g.put(reduce(g.lambda, acc, g.polys[0], g.polys[1]))}
+		sum1[i] = qpoly{g.put(g.reduce(acc))}
 
 		if g.prove {
 			sum1[i] = append(sum1[i], g.selectSum(at(pair, 256*i)))
@@ -681,36 +898,63 @@ func accsOf(prove bool, verify ...int) []int {
 	return verify
 }
 
-// kernelName returns the name of a kernel, with P or V for the side.
-func kernelName(kind string, lambda int, prove bool) string {
+// kernelName returns the name of a kernel, with P or V for the side, and the
+// tier that the lanes belong to.
+func kernelName(kind string, lambda, lanes int, prove bool) string {
 	side := "V"
 	if prove {
 		side = "P"
 	}
 
-	return fmt.Sprintf("%s%d%sAESNI", kind, lambda, side)
+	tier := "AESNI"
+	if lanes == fourLanes {
+		tier = "AVX512"
+	}
+
+	return fmt.Sprintf("%s%d%s%s", kind, lambda, side, tier)
 }
 
 // open starts a QS kernel with its scratch, state and constants parameters.
-func openQS(name string, lambda int, prove bool, polys [2]Mem) *qsGen {
+func openQS(name string, lambda, lanes int, prove bool, polys [2]Mem) *qsGen {
 	Implement(name)
 	Attributes(NOSPLIT)
 
-	return newQSGen(lambda, prove, polys, loadGP(Param("scratch").Base()), loadGP(Param("s")))
+	return newQSGen(lambda, lanes, prove, polys, loadGP(Param("scratch").Base()), loadGP(Param("s")))
 }
 
-// genSboxFwd emits qsSboxFwd<lambda><P|V>AESNI: the S-box constraints of the n
+// ret ends a kernel. The four-lane kernels clear the upper halves of the zmm
+// registers first.
+func (g *qsGen) ret() {
+	if g.lanes == fourLanes {
+		VZEROUPPER()
+	}
+
+	RET()
+}
+
+// counted turns the count n of the circuit bytes into the number of iterations
+// of the kernel's loop, which takes one byte per lane.
+func (g *qsGen) counted(n GPVirtual) {
+	if g.lanes == fourLanes {
+		SHRQ(imm(2), n)
+	}
+}
+
+// genSboxFwd emits qsSboxFwd<lambda><P|V><tier>: the S-box constraints of the n
 // bytes at bytes, whose weights are at the indices of widx (the first loop of
-// qs_encryption, qs.h:640-662).
-func genSboxFwd(lambda int, prove bool, polys [2]Mem) {
-	name := kernelName("qsSboxFwd", lambda, prove)
-	g := openQS(name, lambda, prove, polys)
+// qs_encryption, qs.h:640-662). With four lanes, n is a multiple of 4 and each
+// iteration takes 4 bytes (qs.h:652-672).
+func genSboxFwd(lambda, lanes int, prove bool, polys [2]Mem) {
+	name := kernelName("qsSboxFwd", lambda, lanes, prove)
+	g := openQS(name, lambda, lanes, prove, polys)
 	bytes := loadGP(Param("bytes"))
 	widx := loadGP(Param("widx"))
 	count := loadGP(Param("n"))
 	cptr := loadGP(Param("c"))
 	conj := loadGP(Param("conj"))
 	pair := loadGP(Param("pair"))
+
+	g.counted(count)
 
 	k := g.loadConsts(cptr)
 	conj01 := g.constFk(conj, 32*1)
@@ -720,7 +964,7 @@ func genSboxFwd(lambda int, prove bool, polys [2]Mem) {
 		pairK[i] = g.constFk(cptr, 32*(qcSbox0+i))
 	}
 
-	sbox63 := g.put(loadExact(lambda, at(cptr, 32*qcSbox8)))
+	sbox63 := g.put(g.constant(at(cptr, 32*qcSbox8)))
 	kw := g.fkSlot()
 	zeroes := accsOf(prove, 0, 7)
 	g.zeroAcc(zeroes...)
@@ -728,18 +972,20 @@ func genSboxFwd(lambda int, prove bool, polys [2]Mem) {
 	loop := name + "_loop"
 	Label(loop)
 
-	var v GPVirtual
 	if prove {
-		v = GP32()
-		MOVBLZX(at(bytes, 256), v)
-		g.masks(v)
+		g.masksOf(bytes, false)
 	}
 
-	w0, w1 := g.loadWeight(at(widx, 0)), g.loadWeight(at(widx, 2))
-	w2, w3 := g.loadWeight(at(widx, 4)), g.loadWeight(at(widx, 6))
-	first := g.mulK(xorFv(lambda, w0, w1), conj01)
-	kwv := xorFv(lambda, first, xorFv(lambda, w1, xorFv(lambda, w2, w3)))
-	fkPrepare(lambda, kwv, kw)
+	// The 4 weights of the byte in lane q are at 8q+2c.
+	weight := func(c int) fv {
+		return g.loadWeight(func(q int) Mem { return at(widx, 8*q+2*c) })
+	}
+
+	w0, w1 := weight(0), weight(1)
+	w2, w3 := weight(2), weight(3)
+	first := g.mulK(g.xor(w0, w1), conj01)
+	kwv := g.xor(first, g.xor(w1, g.xor(w2, w3)))
+	g.prepare(kwv, kw)
 
 	poly := g.sboxPoly(g.liftAll(g.memTags(bytes), k, conj), pairK, pair)
 
@@ -749,8 +995,8 @@ func genSboxFwd(lambda int, prove bool, polys [2]Mem) {
 
 	g.absorb7(poly, kw)
 
-	ADDQ(imm32(257), bytes)
-	ADDQ(imm32(8), widx)
+	ADDQ(imm32(257*lanes), bytes)
+	ADDQ(imm32(8*lanes), widx)
 	DECQ(count)
 	jcc(JNZ, loop, "the number of bytes is public")
 
@@ -758,20 +1004,23 @@ func genSboxFwd(lambda int, prove bool, polys [2]Mem) {
 		g.flush(j)
 	}
 
-	RET()
+	g.ret()
 }
 
-// genSboxInv emits qsSboxInv<lambda><P|V>AESNI: the inverse S-box constraints
+// genSboxInv emits qsSboxInv<lambda><P|V><tier>: the inverse S-box constraints
 // of the n bytes at bytes, with the weights at the index of widx (the second
-// loop of qs_encryption, qs.h:731-755).
-func genSboxInv(lambda int, prove bool, polys [2]Mem) {
-	name := kernelName("qsSboxInv", lambda, prove)
-	g := openQS(name, lambda, prove, polys)
+// loop of qs_encryption, qs.h:731-755). With four lanes, n is a multiple of 4
+// and each iteration takes 4 bytes.
+func genSboxInv(lambda, lanes int, prove bool, polys [2]Mem) {
+	name := kernelName("qsSboxInv", lambda, lanes, prove)
+	g := openQS(name, lambda, lanes, prove, polys)
 	bytes := loadGP(Param("bytes"))
 	widx := loadGP(Param("widx"))
 	count := loadGP(Param("n"))
 	cptr := loadGP(Param("c"))
 	conj := loadGP(Param("conj"))
+
+	g.counted(count)
 
 	k := g.loadConsts(cptr)
 	kw := g.fkSlot()
@@ -784,20 +1033,15 @@ func genSboxInv(lambda int, prove bool, polys [2]Mem) {
 	delta := stateMem(g.sp, "delta")
 	xs := g.affine(g.memTags(bytes), delta)
 
-	var xv GPVirtual
-
 	if prove {
-		v := GP32()
-		MOVBLZX(at(bytes, 256), v)
-		xv = affineValue(v)
-		g.masks(xv)
+		g.masksOf(bytes, true)
 	}
 
-	fkPrepare(lambda, g.loadWeight(at(widx, 0)), kw)
+	g.prepare(g.loadWeight(func(q int) Mem { return at(widx, 2*q) }), kw)
 	g.absorb7(g.inverseSboxPoly(g.liftAll(g.slotTags(xs), k, conj)), kw)
 
-	ADDQ(imm32(257), bytes)
-	ADDQ(imm32(2), widx)
+	ADDQ(imm32(257*lanes), bytes)
+	ADDQ(imm32(2*lanes), widx)
 	DECQ(count)
 	jcc(JNZ, loop, "the number of bytes is public")
 
@@ -805,7 +1049,7 @@ func genSboxInv(lambda int, prove bool, polys [2]Mem) {
 		g.flush(j)
 	}
 
-	RET()
+	g.ret()
 }
 
 // liftOne returns conjugate j of a byte as a polynomial, from the definition
@@ -876,8 +1120,8 @@ func (g *qsGen) keySchedSbox(xp, yp, wp, conj GPVirtual, conjK [2][8]fk, kwa, kw
 // S-boxes of the key schedule (qs_key_schedule, qs.h:568-620). The input of
 // S-box k is the byte keys[in[k]], and its output tmp[k].
 func genKeySched(lambda int, prove bool, polys [2]Mem) {
-	name := kernelName("qsKeySched", lambda, prove)
-	g := openQS(name, lambda, prove, polys)
+	name := kernelName("qsKeySched", lambda, oneLane, prove)
+	g := openQS(name, lambda, oneLane, prove, polys)
 	in := loadGP(Param("in"))
 	count := loadGP(Param("n"))
 	conj := loadGP(Param("conj"))
@@ -928,7 +1172,7 @@ func genKeySched(lambda int, prove bool, polys [2]Mem) {
 // AES set, whose round keys are witness bytes.
 func genLinKeys(lambda int, polys [2]Mem) {
 	name := fmt.Sprintf("qsLinKeys%dAESNI", lambda)
-	g := openQS(name, lambda, true, polys)
+	g := openQS(name, lambda, oneLane, true, polys)
 	bytes := loadGP(Param("first"))
 	weights := loadGP(Param("w"))
 	count := loadGP(Param("n"))
@@ -966,7 +1210,7 @@ func genLinKeys(lambda int, polys [2]Mem) {
 // conjugates of their set bits times the weights at w, in accumulator 7.
 func genLinEM(lambda int, polys [2]Mem) {
 	name := fmt.Sprintf("qsLinEM%dAESNI", lambda)
-	g := openQS(name, lambda, true, polys)
+	g := openQS(name, lambda, oneLane, true, polys)
 	rk := loadGP(Param("rk"))
 	weights := loadGP(Param("w"))
 	count := loadGP(Param("n"))

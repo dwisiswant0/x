@@ -225,9 +225,17 @@ func qsSetupAESNI(p *params.Params, s *qsState, chall2 []byte, prove bool, scrat
 
 // qsHornerAESNI is qsHornerGeneric with the evaluation of the rows in
 // assembly. The few products after it stay in Go.
+func qsHornerAESNI(p *params.Params, s *qsState, rows, w, d []byte, prove bool, scratch []byte) {
+	qsHornerWith(false, p, s, rows, w, d, prove, scratch)
+}
+
+// qsHornerWith is qsHornerAESNI, with the kernel of the avx512 tier if wide is
+// set. A flag picks it for the reason that qsRoundWith's does. The scratch that
+// both need is that of scratchQS: the avx512 kernel lays out that of the vole
+// hash, which is smaller.
 //
 //nolint:varnamelen // a port of the cited C, whose names and numbers are kept
-func qsHornerAESNI(p *params.Params, s *qsState, rows, w, d []byte, prove bool, scratch []byte) {
+func qsHornerWith(wide bool, p *params.Params, s *qsState, rows, w, d []byte, prove bool, scratch []byte) {
 	checkQSHorner(p, s, rows, w, d, prove)
 	checkScratchQS(scratch)
 
@@ -239,7 +247,11 @@ func qsHornerAESNI(p *params.Params, s *qsState, rows, w, d []byte, prove bool, 
 
 	var ys [4][32]byte
 
-	qsHornerKernel(p.Lambda, &s.pts, rows, p.Ell, &ys, scratch)
+	if wide {
+		qsHornerKernelAVX512(p.Lambda, &s.pts, rows, p.Ell, &ys, scratch)
+	} else {
+		qsHornerKernel(p.Lambda, &s.pts, rows, p.Ell, &ys, scratch)
+	}
 
 	var y [4]gf.Elem
 	for i := range y {
@@ -383,10 +395,20 @@ func linKeys(p *params.Params, s *qsState, rkIdx, w0, n int, prove bool, scratch
 // qsRoundAESNI is qsRoundGeneric with the constraints in assembly: the S-boxes,
 // the inverse S-boxes and the linear terms. What stays in Go is the work on the
 // circuit bytes, which has no field products.
-//
-//nolint:cyclop,funlen,mnd,varnamelen // a port of one iteration of qs_encryption
 func qsRoundAESNI(
 	p *params.Params, s *qsState, rows, w, owfIn, owfOut []byte, b, r int, prove bool, scratch []byte,
+) {
+	qsRoundWith(false, p, s, rows, w, owfIn, owfOut, b, r, prove, scratch)
+}
+
+// qsRoundWith is qsRoundAESNI, with the S-boxes on 4 lanes in the avx512 tier
+// if wide is set. The tiers differ in the S-box kernels only, which a flag
+// picks, because a call through a function value would make the weights escape
+// to the heap.
+//
+//nolint:cyclop,funlen,mnd,varnamelen // a port of one iteration of qs_encryption
+func qsRoundWith(
+	wide bool, p *params.Params, s *qsState, rows, w, owfIn, owfOut []byte, b, r int, prove bool, scratch []byte,
 ) {
 	checkQSRound(p, s, rows, w, owfIn, owfOut, b, r, prove)
 	checkScratchQS(scratch)
@@ -424,7 +446,11 @@ func qsRoundAESNI(
 		}
 	}
 
-	sboxFwd(p, s, &fwd, bl, prove, scratch)
+	if wide {
+		sboxFwdAVX512(p, s, &fwd, bl, prove, scratch)
+	} else {
+		sboxFwd(p, s, &fwd, bl, prove, scratch)
+	}
 
 	if !p.EM || !prove {
 		linKeys(p, s, (2*r+1)*bl, k0, bl, prove, scratch)
@@ -446,7 +472,11 @@ func qsRoundAESNI(
 		inv[i] = uint16(k0 + 4*cc + rp) //nolint:gosec // as above
 	}
 
-	sboxInv(p, s, &inv, bl, prove, scratch)
+	if wide {
+		sboxInvAVX512(p, s, &inv, bl, prove, scratch)
+	} else {
+		sboxInv(p, s, &inv, bl, prove, scratch)
+	}
 
 	if r != p.Rounds/2-1 {
 		q.mixColumns(r)

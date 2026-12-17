@@ -289,12 +289,13 @@ const scratchGFAVX512 = max(scratchZLF, scratchZVH)
 
 // zvoleKernel is a vole hash function that is being emitted.
 type zvoleKernel struct {
-	lambda int
-	lb     int
-	scr    GPVirtual
-	poly   [2]Mem
-	shifts [2]Mem
-	one    VecVirtual // (1, 0) in every lane
+	lambda  int
+	lb      int
+	scr     GPVirtual
+	poly    [2]Mem
+	shifts  [2]Mem
+	one     VecVirtual // (1, 0) in every lane
+	noFifth bool       // the four streams of the lanes only, as the QS Horner kernel has
 }
 
 func (v *zvoleKernel) pow4(k int) Mem { return at(v.scr, zvPow4Off+32*k) }
@@ -378,19 +379,20 @@ func (v *zvoleKernel) onesFv() zfv {
 // prepare writes the powers of the points to scratch, in the forms that the
 // loops read: z_0..z_3 one per lane, and z_4 in every lane.
 func (v *zvoleKernel) prepare(chall1 GPVirtual) {
-	v.preparePoints(chall1)
-	v.prepareLastPoint(chall1)
-	v.prepareLanes()
-}
-
-// preparePoints writes the powers z^1..z^8 of z_0..z_3, one point per lane.
-func (v *zvoleKernel) preparePoints(chall1 GPVirtual) {
-	l := v.lambda
-
 	var points [4]Mem
 	for q := range points {
 		points[q] = at(chall1, (4+q)*v.lb)
 	}
+
+	v.preparePoints(points)
+	v.prepareLastPoint(chall1)
+	v.prepareLanes()
+}
+
+// preparePoints writes the powers z^1..z^8 of z_0..z_3, one point per lane, from
+// the points at the addresses.
+func (v *zvoleKernel) preparePoints(points [4]Mem) {
+	l := v.lambda
 
 	p := zgatherExact(l, points)
 	zstoreFv(l, p, v.pow(1))
@@ -463,10 +465,16 @@ func (v *zvoleKernel) prepareLanes() {
 // walk returns the Horner sums of the coefficients at data under the points
 // that prepare set up: blocks groups of 8, then rem single ones. Each is a row
 // or, with fromBits, a bit. The first four streams are in the lanes of the
-// first result, and the fifth is split over the lanes of the second.
+// first result, and the fifth is split over the lanes of the second, unless
+// noFifth is set, which leaves the second empty.
 func (v *zvoleKernel) walk(data, blocks, rem GPVirtual, fromBits bool, labels *labelGen) (zfv, zfv) {
 	// The sums are carried round the loops, so their registers are fixed.
-	y, y4 := zzeroFv(v.lambda), zzeroFv(v.lambda)
+	y := zzeroFv(v.lambda)
+
+	var y4 zfv
+	if !v.noFifth {
+		y4 = zzeroFv(v.lambda)
+	}
 
 	cur := GP64()
 	MOVQ(data, cur)
@@ -490,7 +498,10 @@ func (v *zvoleKernel) walk(data, blocks, rem GPVirtual, fromBits bool, labels *l
 	}
 
 	zassignFv(v.lambda, y, ny)
-	zassignFv(v.lambda, y4, ny4)
+
+	if !v.noFifth {
+		zassignFv(v.lambda, y4, ny4)
+	}
 
 	DECQ(n)
 	jcc(JNZ, block, "the number of blocks is public")
@@ -529,6 +540,13 @@ func (v *zvoleKernel) absorb(y, y4 *zfv, x fv) {
 	lane0 := zlane0(x)
 
 	ny := zxorFv(v.lambda, v.mul(*y, v.key(1)), zbroadcastFv(v.lambda, lane0))
+
+	if v.noFifth {
+		zassignFv(v.lambda, *y, ny)
+
+		return
+	}
+
 	ny4 := zxorFv(v.lambda, v.mul(*y4, v.kb1()), lane0)
 
 	zassignFv(v.lambda, *y, ny)
@@ -575,6 +593,12 @@ func (v *zvoleKernel) rowsBlock(cur GPVirtual, y, y4 zfv) (zfv, zfv) {
 	}
 
 	ny := zxorFv(l, zreduce(l, acc, v.poly[0], v.poly[1]), zbroadcastExact(l, at(cur, 7*v.lb)))
+
+	if v.noFifth {
+		ADDQ(imm32(8*v.lb), cur)
+
+		return ny, zfv{lo: nil, hi: nil}
+	}
 
 	var acc4 zfw
 

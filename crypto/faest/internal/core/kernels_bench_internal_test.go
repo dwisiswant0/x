@@ -82,6 +82,10 @@ func benchQS(b *testing.B, k *kernels, p *params.Params, prove bool, step qsStep
 
 	side := newQSSide(b, genericSign, p, prove, 1, 2)
 
+	// The scratch is that of the table under test, which may need more than the
+	// reference table does.
+	side.scratch = newKenv(b, k, 1, 2).scratch([]*params.Params{p})
+
 	for _, before := range []qsStep{qsSetupStep, qsHornerStep, qsKeyScheduleStep} {
 		if before >= step || before == qsKeyScheduleStep && p.EM {
 			continue

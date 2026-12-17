@@ -54,6 +54,9 @@ var avx512Kernels = func() *kernels {
 	tbl.expandLevel = aes.ExpandLevelAVX512
 	tbl.voleRows = aes.VoleRowsAVX512
 	tbl.leafHash, tbl.voleHash = gf.LeafHashAVX512, gf.VoleHashAVX512
+	tbl.qsRound = qsRoundAVX512
+	tbl.qsHorner = qsHornerAVX512
+	tbl.lift = linalg.LiftAVX512
 
 	return &tbl
 }()
@@ -61,7 +64,8 @@ var avx512Kernels = func() *kernels {
 // avx512Scratch is the scratch that the kernels of the avx512 table need. The
 // table still holds aesni kernels, so it covers theirs.
 func avx512Scratch(p *params.Params) int {
-	return max(aesniScratch(p), keccak.ScratchAVX512, aes.ScratchAVX512, gf.ScratchAVX512)
+	return max(aesniScratch(p), keccak.ScratchAVX512, aes.ScratchAVX512, gf.ScratchAVX512,
+		scratchQS512, linalg.ScratchAVX512)
 }
 
 // archTiers lists the amd64 tiers in the order libfaest picks them

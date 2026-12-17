@@ -578,8 +578,8 @@ func TestDigests(t *testing.T) {
 
 	digests := digestLines(t)
 
-	// The file also lists w_crt_gfni and g_gfni, which no tier decodes yet. Each
-	// set has 10 lines, w_crt_m4r among them, and qs has 4.
+	// The file also lists g_gfni, which no tier decodes yet. Each set has 10
+	// lines, w_crt_gfni and w_crt_m4r among them, and qs has 4.
 	if want := len(tableSets)*10 + 4; len(digests) != want {
 		t.Errorf("tables.sha256 has %d lines, want %d", len(digests), want)
 	}
@@ -597,6 +597,7 @@ func TestDigests(t *testing.T) {
 			{"w_crt", sum64(tables.WCRT)},
 			{"m_tree", sum64(tables.MTree)},
 			{"moduli", sum16(tables.TreeModuli)},
+			{"w_crt_gfni", sum64(tables.WCRTGFNI())},
 			{"w_crt_m4r", sum16(tables.WCRTM4R())},
 		}
 
@@ -693,6 +694,54 @@ func firstOffsetMismatch(tables *Tables, delta int, offsets []uint16) int {
 	}
 
 	return -1
+}
+
+// TestWCRTGFNI checks the derived blocks against the definition, bit by bit:
+// bit col of byte 7-row of block o*ng+g is bit 8*g+col of row 8*o+row of
+// w_crt, and bits of w_crt beyond delta are zero. TestDigests compares the
+// whole array with the digest of tables.c.
+func TestWCRTGFNI(t *testing.T) {
+	t.Parallel()
+
+	for name, set := range tableSets {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			tables := set.Tables()
+			got := tables.WCRTGFNI()
+			inBytes := (set.DeltaBits + 7) / 8
+
+			if want := set.Lambda / 8 * inBytes; len(got) != want {
+				t.Fatalf("%d blocks, want %d", len(got), want)
+			}
+
+			for idx, block := range got {
+				for row := range 8 {
+					for col := range 8 {
+						want := wcrtBit(tables, set.DeltaBits, 8*(idx/inBytes)+row, 8*(idx%inBytes)+col)
+
+						if bit := block >> (8*(7-row) + col) & 1; bit != want {
+							t.Fatalf("block %d, row %d, column %d = %d, want %d", idx, row, col, bit, want)
+						}
+					}
+				}
+			}
+
+			if &tables.WCRTGFNI()[0] != &got[0] {
+				t.Error("WCRTGFNI() returned a different slice the second time")
+			}
+		})
+	}
+}
+
+// wcrtBit returns bit col of the given row of w_crt, which has delta columns,
+// or 0 for a column past delta.
+func wcrtBit(tables *Tables, delta, row, col int) uint64 {
+	if col >= delta {
+		return 0
+	}
+
+	return tables.WCRT[row*words(delta)+col/64] >> (col % 64) & 1
 }
 
 // flatConsts, flatConjugates and flatPairBits list the elements of the QS

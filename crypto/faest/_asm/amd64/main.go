@@ -19,9 +19,11 @@ package main
 //go:generate go run . -unit keccak -out ../../internal/keccak/keccak_amd64.s
 //go:generate go run . -unit keccak-avx512 -out ../../internal/keccak/keccak_avx512_amd64.s
 //go:generate go run . -unit linalg -out ../../internal/linalg/linalg_amd64.s
+//go:generate go run . -unit linalg-avx512 -out ../../internal/linalg/linalg_avx512_amd64.s
 //go:generate go run . -unit gf -out ../../internal/gf/gf_amd64.s
 //go:generate go run . -unit gf-avx512 -out ../../internal/gf/gf_avx512_amd64.s
 //go:generate go run . -unit core -out ../../internal/core/qs_amd64.s
+//go:generate go run . -unit core-avx512 -out ../../internal/core/qs_avx512_amd64.s
 
 import (
 	"flag"
@@ -69,6 +71,12 @@ var units = map[string]unit{
 	"core":   {pkg: "core", path: "internal/core/qs_amd64.s", isas: cpu.AESNI().ISAs(), gen: genQS},
 
 	"gf-avx512": {pkg: "gf", path: "internal/gf/gf_avx512_amd64.s", isas: cpu.AVX512().ISAs(), gen: genGFAVX512},
+	"core-avx512": {
+		pkg: "core", path: "internal/core/qs_avx512_amd64.s", isas: cpu.AVX512().ISAs(), gen: genQSAVX512,
+	},
+	"linalg-avx512": {
+		pkg: l512Pkg, path: "internal/linalg/linalg_avx512_amd64.s", isas: cpu.AVX512().ISAs(), gen: genLiftAVX512,
+	},
 }
 
 func main() {

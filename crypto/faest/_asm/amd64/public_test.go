@@ -153,7 +153,9 @@ func TestUnitsUseTheirTiersPredicate(t *testing.T) {
 		"internal/gf/gf_amd64.s":                cpu.AESNI(),
 		"internal/gf/gf_avx512_amd64.s":         cpu.AVX512(),
 		"internal/linalg/linalg_amd64.s":        cpu.AESNI(),
+		"internal/linalg/linalg_avx512_amd64.s": cpu.AVX512(),
 		"internal/core/qs_amd64.s":              cpu.AESNI(),
+		"internal/core/qs_avx512_amd64.s":       cpu.AVX512(),
 		"internal/keccak/keccak_amd64.s":        cpu.AESNI(),
 		"internal/keccak/keccak_avx512_amd64.s": cpu.AVX512(),
 	}
@@ -245,6 +247,11 @@ func TestScratchSizes(t *testing.T) {
 		t.Errorf("gf.ScratchAVX512 = %d, the generator lays out %d", got, want)
 	}
 
+	linalgFile := "../../internal/linalg/linalg_avx512_amd64.go"
+	if got, want := goConst(t, linalgFile, "ScratchAVX512"), scratchLift512; got != want {
+		t.Errorf("linalg.ScratchAVX512 = %d, the generator lays out %d", got, want)
+	}
+
 	if got, want := goConst(t, "../../internal/keccak/keccak_amd64.go", "ScratchAVX2"), scratchKC; got != want {
 		t.Errorf("keccak.ScratchAVX2 = %d, the generator lays out %d", got, want)
 	}
@@ -255,6 +262,10 @@ func TestScratchSizes(t *testing.T) {
 
 	if got, want := goConst(t, "../../internal/core/qs_amd64.go", "scratchQS"), scratchQS; got != want {
 		t.Errorf("core.scratchQS = %d, the generator lays out %d", got, want)
+	}
+
+	if got, want := goConst(t, "../../internal/core/qs_avx512_amd64.go", "scratchQS512"), scratchQS512; got != want {
+		t.Errorf("core.scratchQS512 = %d, the generator lays out %d", got, want)
 	}
 }
 
