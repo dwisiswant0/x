@@ -1,8 +1,9 @@
-// Command arm64 generates the assembly of the neon_aes tier: the kernels of
-// internal/aes, gf, linalg and core for arm64. The text of every kernel
-// comes from plain Go functions that write instructions through an emitter,
-// which refuses a conditional branch without a reason, an instruction outside
-// the instruction sets of the tier's CPU predicate, and a reserved register.
+// Command arm64 generates the assembly of the arm64 tiers: the kernels of
+// internal/aes, gf, linalg and core for neon_aes, and internal/keccak for
+// neon_sha3. The text of every kernel comes from plain Go functions that
+// write instructions through an emitter, which refuses a conditional branch
+// without a reason, an instruction outside the instruction sets of the tier's
+// CPU predicate, and a reserved register.
 //
 // Run it from this directory:
 //
@@ -16,6 +17,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"go.dw1.io/x/crypto/faest/internal/cpu" //nolint:depguard // depguard has no allowlist without a config
 )
 
 // sourceMode is the permission of a generated file.
@@ -23,17 +26,19 @@ const sourceMode = 0o644
 
 // unit is one generated file.
 type unit struct {
-	path   string // relative to the module root
-	goAsm  bool   // whether the file includes go_asm.h
+	path   string   // relative to the module root
+	goAsm  bool     // whether the file includes go_asm.h
+	isas   []string // the instruction sets of the CPU predicate of the tier that owns the file
 	create func(*emitter)
 }
 
 //nolint:gochecknoglobals // the list of generated files
 var units = []unit{
-	{"internal/aes/prg_arm64.s", false, genAES},
-	{"internal/gf/gf_arm64.s", false, genGF},
-	{"internal/linalg/linalg_arm64.s", false, genLinalg},
-	{"internal/core/qs_arm64.s", true, genQS},
+	{"internal/aes/prg_arm64.s", false, cpu.NEONAES().ISAs(), genAES},
+	{"internal/gf/gf_arm64.s", false, cpu.NEONAES().ISAs(), genGF},
+	{"internal/linalg/linalg_arm64.s", false, cpu.NEONAES().ISAs(), genLinalg},
+	{"internal/core/qs_arm64.s", true, cpu.NEONAES().ISAs(), genQS},
+	{"internal/keccak/keccak_arm64.s", false, cpu.NEONSHA3().ISAs(), genKeccak},
 }
 
 func main() {
@@ -42,7 +47,7 @@ func main() {
 	flag.Parse()
 
 	for _, file := range units {
-		e := newEmitter()
+		e := newEmitter(file.isas)
 		file.create(e)
 
 		src, err := e.source(file.goAsm)

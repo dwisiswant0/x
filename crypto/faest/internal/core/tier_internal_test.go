@@ -93,24 +93,27 @@ func tierNames() []string {
 }
 
 // TestDefaultTierGODEBUG runs TestDefaultTier in a copy of the test binary with
-// the CPU feature that the accelerated tier needs switched off through GODEBUG,
-// and wants the generic tier. A tier that has the feature switched off by the
-// environment mustn't be picked, even though the hardware has it.
+// the CPU feature that an accelerated tier needs switched off through GODEBUG,
+// and wants the tier that comes next. A tier that has the feature switched off
+// by the environment mustn't be picked, even though the hardware has it.
 //
-// It is for the amd64 and arm64 builds with assembly, where the aesni and
-// neon_aes tiers are registered.
+// It is for the amd64 and arm64 builds with assembly, where the aesni, neon_sha3
+// and neon_aes tiers are registered. Switching off the SHA3 instructions leaves
+// neon_aes, and switching off the AES instructions leaves the generic tier.
 func TestDefaultTierGODEBUG(t *testing.T) {
 	t.Parallel()
 
-	var godebug string
+	type godebugCase struct{ godebug, want string }
+
+	var tests []godebugCase
 
 	switch {
 	case puregoBuild:
 		t.Skip("a purego build has no accelerated tier")
 	case runtime.GOARCH == "amd64":
-		godebug = "cpu.avx2=off"
+		tests = append(tests, godebugCase{"cpu.avx2=off", "generic"})
 	case runtime.GOARCH == "arm64":
-		godebug = "cpu.aes=off"
+		tests = append(tests, godebugCase{"cpu.sha3=off", "neon_aes"}, godebugCase{"cpu.aes=off", "generic"})
 	default:
 		t.Skipf("%s has no accelerated tier", runtime.GOARCH)
 	}
@@ -120,18 +123,30 @@ func TestDefaultTierGODEBUG(t *testing.T) {
 			strings.HasPrefix(kv, "GODEBUG=")
 	})
 
-	//nolint:gosec // the command is this test binary
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDefaultTier$", "-test.v")
-	cmd.Env = slices.Concat(env, []string{wantDefaultEnv + "=generic", "GODEBUG=" + godebug})
+	for _, test := range tests {
+		t.Run(test.godebug, func(t *testing.T) {
+			t.Parallel()
 
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("%s with GODEBUG=%s: %v\n%s", os.Args[0], godebug, err, out)
-	}
+			// The tier that comes next may not be usable on this CPU, which
+			// then picks the one after it.
+			if !slices.ContainsFunc(Tiers(), func(tier *Tier) bool { return tier.Name == test.want && tier.Usable() }) {
+				t.Skipf("the %s tier is not usable here", test.want)
+			}
 
-	// A skipped child would pass as well, so ask for the test to have run.
-	if !strings.Contains(string(out), "--- PASS: TestDefaultTier ") {
-		t.Fatalf("the child did not run TestDefaultTier to a pass:\n%s", out)
+			//nolint:gosec // the command is this test binary
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDefaultTier$", "-test.v")
+			cmd.Env = slices.Concat(env, []string{wantDefaultEnv + "=" + test.want, "GODEBUG=" + test.godebug})
+
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%s with GODEBUG=%s: %v\n%s", os.Args[0], test.godebug, err, out)
+			}
+
+			// A skipped child would pass as well, so ask for the test to have run.
+			if !strings.Contains(string(out), "--- PASS: TestDefaultTier ") {
+				t.Fatalf("the child did not run TestDefaultTier to a pass:\n%s", out)
+			}
+		})
 	}
 }
 

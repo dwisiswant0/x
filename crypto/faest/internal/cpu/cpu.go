@@ -9,8 +9,8 @@
 //     check for.
 //
 // Detection comes from [golang.org/x/sys/cpu]. It honours the cpu.<name>=off
-// options of GODEBUG, so GODEBUG=cpu.avx2=off (amd64) or GODEBUG=cpu.aes=off
-// (arm64) makes the matching tier unusable.
+// options of GODEBUG, so GODEBUG=cpu.avx2=off (amd64), or GODEBUG=cpu.aes=off
+// or GODEBUG=cpu.sha3=off (arm64), makes the matching tier unusable.
 package cpu
 
 import (
@@ -95,6 +95,18 @@ func NEONAES() Set {
 	}
 }
 
+// NEONSHA3 returns the features of the neon_sha3 tier, which libfaest names
+// neon_aes && neon_pmull && neon_sha3 (faest.c:46-49).
+//
+// The baseline is the same as NEONAES's: Advanced SIMD, which the AES, PMULL
+// and SHA3 instructions operate on.
+func NEONSHA3() Set {
+	return Set{
+		features: slices.Concat(neonAES(), neonPMULL(), neonSHA3()),
+		baseline: []string{"ASIMD"},
+	}
+}
+
 // x86 is the upstream predicate of the same name (faest.c:24-25).
 func x86() []feature {
 	return []feature{
@@ -119,4 +131,9 @@ func neonAES() []feature {
 // neonPMULL is faest_runtime_has_neon_pmull.
 func neonPMULL() []feature {
 	return []feature{{isa: "PMULL", has: &xcpu.ARM64.HasPMULL}}
+}
+
+// neonSHA3 is faest_runtime_has_neon_sha3.
+func neonSHA3() []feature {
+	return []feature{{isa: "SHA3", has: &xcpu.ARM64.HasSHA3}}
 }
