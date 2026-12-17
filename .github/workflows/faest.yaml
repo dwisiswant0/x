@@ -88,8 +88,9 @@ jobs:
   # Check the tier that Default picks on amd64. TestDefaultTierGODEBUG covers
   # the fallback when a CPU feature is switched off, and every job that tests
   # the whole module runs it. Some hosted runners have AVX-512, which would
-  # make Default pick avx512 or aesni_avx512, both of which need AVX512F, so
-  # the job switches AVX512F off to pin aesni.
+  # make Default pick avx512 or aesni_avx512, both of which need AVX512F, and
+  # some have VAES and VPCLMULQDQ, as an EPYC 7763 does, which would make it
+  # pick vaes_avx2. The job switches AVX512F and VPCLMULQDQ off to pin aesni.
   test-amd64-tiers:
     runs-on: ubuntu-latest
     defaults:
@@ -104,25 +105,30 @@ jobs:
       - run: go test -run '^TestDefaultTier$' ./internal/core
         env:
           FAEST_WANT_DEFAULT: aesni
-          GODEBUG: cpu.avx512f=off
+          GODEBUG: cpu.avx512f=off,cpu.vpclmulqdq=off
 
-  # Run the avx512 and aesni_avx512 tiers under Intel SDE, which emulates a
-  # Sapphire Rapids, a Skylake-SP and a Haswell CPU on every run, whatever CPU
-  # the runner has. The test binaries are built outside SDE and run inside it,
-  # so the compiler isn't emulated. On a runner without AVX-512, such as an
-  # EPYC 7763, SDE emulates 512-bit instructions at up to a few microseconds
-  # each, so this job runs the kernel-level suite of the avx512 and
-  # aesni_avx512 tiers and their known-answer tests on the f sets, not the
-  # whole module. On a 4-vCPU EPYC 7763 the f sets of the avx512 tier take
-  # about 86 seconds and reach every kernel of the tier at every security
-  # level, while all twelve sets take several times as long. test-race runs
-  # all twelve natively when its runner has AVX-512.
+  # Run the avx512, aesni_avx512 and vaes_avx2 tiers under Intel SDE, which
+  # emulates a Sapphire Rapids, a Skylake-SP, an Alder Lake and a Haswell CPU on
+  # every run, whatever CPU the runner has. The test binaries are built outside
+  # SDE and run inside it, so the compiler isn't emulated. On a runner without
+  # AVX-512, such as an EPYC 7763, SDE emulates 512-bit instructions at up to a
+  # few microseconds each, so this job runs the kernel-level suite of the avx512
+  # and aesni_avx512 tiers and their known-answer tests on the f sets, not the
+  # whole module. On a 4-vCPU EPYC 7763 the f sets of the avx512 tier take about
+  # 86 seconds and reach every kernel of the tier at every security level, while
+  # all twelve sets take several times as long. test-race runs all twelve
+  # natively when its runner has AVX-512.
   #
   # -spr models a Sapphire Rapids CPU, which has every feature of the avx512
   # predicate. -skx models a Skylake-SP CPU, which has AVX-512F, BW, DQ and VL
   # but not VBMI, VBMI2, VAES, VPCLMULQDQ or GFNI, so it must fall back to
-  # aesni_avx512. -hsw models a Haswell CPU, which has AVX2 but no AVX-512, so
-  # it must fall back to aesni.
+  # aesni_avx512. -adl models an Alder Lake CPU, which has AVX2, VAES and
+  # VPCLMULQDQ but no AVX-512, so it must fall back to vaes_avx2. -hsw models
+  # a Haswell CPU, which has AVX2 but none of those, so it must fall back to
+  # aesni. A 4-vCPU EPYC 7763 has VAES, so SDE runs the vaes_avx2 kernels there
+  # without emulating anything: the -adl legs check the predicate, and the
+  # known-answer test of the f sets took 26 to 28 seconds on 4 CPUs and 46 to 48
+  # on 2.
   test-amd64-avx512-sde:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -207,6 +213,9 @@ jobs:
           sde skx cpu 90
           GOMAXPROCS=1 FAEST_WANT_DEFAULT=aesni_avx512 sde skx core 90
           FAEST_IMPLEMENTATION=aesni_avx512 sde skx root 210 -test.run '^TestKAT$/^aesni_avx512$/f$'
+          sde adl cpu 90
+          GOMAXPROCS=1 FAEST_WANT_DEFAULT=vaes_avx2 sde adl core 90
+          FAEST_IMPLEMENTATION=vaes_avx2 sde adl root 160 -test.run '^TestKAT$/^vaes_avx2$/f$'
           GOMAXPROCS=1 FAEST_WANT_DEFAULT=aesni sde hsw core 90
 
   # vet checks each architecture on its own, so that asmdecl sees the assembly

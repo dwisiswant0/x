@@ -12,7 +12,10 @@
 // options of GODEBUG, so GODEBUG=cpu.avx2=off (amd64), or GODEBUG=cpu.aes=off
 // or GODEBUG=cpu.sha3=off (arm64), makes the matching tier unusable.
 // GODEBUG=cpu.avx512f=off makes the avx512 and aesni_avx512 tiers unusable and
-// leaves aesni.
+// leaves vaes_avx2, or aesni on a CPU without VAES. The VAES flag of vaes_avx2
+// is the exception to the x/sys fields: x/sys reports VAES only on a CPU with
+// AVX-512, so this package reads the bit itself (see hasVAES), and
+// GODEBUG=cpu.avx=off clears it.
 package cpu
 
 import (
@@ -31,11 +34,14 @@ type feature struct {
 
 	// option is the name that x/sys takes in GODEBUG=cpu.<option>=off to
 	// clear has (cpu_x86.go, cpu_arm64.go). It is not always the lower-case
-	// isa: x/sys names the VAES and GFNI flags avx512vaes and avx512gfni.
+	// isa: x/sys names the VAES and GFNI flags avx512vaes and avx512gfni, and
+	// the VAES flag of vaes_avx2 follows cpu.avx (see [hasVAES]).
 	option string
 
 	// has points at the x/sys flag, so a read sees the GODEBUG overrides
-	// that x/sys applied when the program started.
+	// that x/sys applied when the program started. The VAES flag of
+	// vaes_avx2 points at [hasVAES] instead, which this package computes
+	// after x/sys has applied them.
 	has *bool
 }
 
@@ -114,6 +120,20 @@ func NEONSHA3() Set {
 	}
 }
 
+// VAESAVX2 returns the features of the vaes_avx2 tier, which libfaest names
+// x86 && avx2 && vaes && vpclmulqdq (faest.c:34-37). The tier runs AES and
+// carry-less multiplication on 256-bit vectors, so it needs none of AVX-512, and
+// an Alder Lake or a Zen 3 CPU can run it.
+//
+// The baseline is that of AESNI. The VAES flag is [hasVAES], whose GODEBUG
+// option is "avx", the flag that it is derived from.
+func VAESAVX2() Set {
+	return Set{
+		features: slices.Concat(x86(), avx2(), vaes256()),
+		baseline: []string{"SSE", "SSE2", "SSE3", "SSSE3", "SSE4.1", "AVX", "CMOV"},
+	}
+}
+
 // AESNIAVX512 returns the features of the aesni_avx512 tier, which libfaest
 // names x86 && avx512 (faest.c:38-40), where avx512 is F, BW, DQ and VL
 // (faest.c:26-27). The list adds AVX2, as AVX512's does.
@@ -160,6 +180,18 @@ func x86() []feature {
 // (cpu_x86.go), as upstream's cpu.c does.
 func avx2() []feature {
 	return []feature{{isa: "AVX2", option: "avx2", has: &xcpu.X86.HasAVX2}}
+}
+
+// vaes256 is faest_runtime_has_vaes and _vpclmulqdq on 256-bit vectors, which
+// need AVX but not AVX-512. x/sys reports VPCLMULQDQ as HasVPCLMULQDQ, which it
+// sets only with AVX, and VAES not at all, so the VAES flag is [hasVAES]. A
+// GODEBUG=cpu.vpclmulqdq=off clears HasVPCLMULQDQ, which the avx512 tier
+// follows: see x/sys doDerived.
+func vaes256() []feature {
+	return []feature{
+		{isa: "VAES", option: "avx", has: &hasVAES},
+		{isa: "VPCLMULQDQ", option: "vpclmulqdq", has: &xcpu.X86.HasVPCLMULQDQ},
+	}
 }
 
 // avx512Base is faest_runtime_has_avx512f, _avx512bw, _avx512dq and

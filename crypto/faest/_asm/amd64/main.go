@@ -15,6 +15,7 @@
 package main
 
 //go:generate go run . -unit aes -out ../../internal/aes/prg_amd64.s
+//go:generate go run . -unit aes-vaes-avx2 -out ../../internal/aes/prg_vaes_avx2_amd64.s
 //go:generate go run . -unit aes-avx512 -out ../../internal/aes/prg_avx512_amd64.s
 //go:generate go run . -unit keccak -out ../../internal/keccak/keccak_amd64.s
 //go:generate go run . -unit keccak-avx512 -out ../../internal/keccak/keccak_avx512_amd64.s
@@ -61,6 +62,9 @@ type unit struct {
 //nolint:gochecknoglobals // a read-only registry, as the tier tables are
 var units = map[string]unit{
 	"aes": {pkg: "aes", path: "internal/aes/prg_amd64.s", isas: cpu.AESNI().ISAs(), gen: genAES},
+	"aes-vaes-avx2": {
+		pkg: "aes", path: "internal/aes/prg_vaes_avx2_amd64.s", isas: cpu.VAESAVX2().ISAs(), gen: genAESVAESAVX2,
+	},
 	"aes-avx512": {
 		pkg: a512Pkg, path: "internal/aes/prg_avx512_amd64.s", isas: cpu.AVX512().ISAs(), gen: genAES512,
 	},

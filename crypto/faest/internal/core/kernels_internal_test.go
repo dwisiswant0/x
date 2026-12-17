@@ -261,11 +261,12 @@ var kernelSlots = []kslot{
 	{
 		name: "prgMany",
 		shapes: func() []kshape {
-			// Counts that are not a multiple of any lane count.
-			out := make([]kshape, 0, 9*len(lambdas))
+			// Counts that are not a multiple of any lane count, and those
+			// around the 8 keys of a batch of the vaes_avx2 kernels.
+			out := make([]kshape, 0, 14*len(lambdas))
 
 			for _, lambda := range lambdas {
-				for _, count := range []int{1, 3, 5, 15, 16, 17, 31} {
+				for _, count := range []int{1, 3, 5, 7, 8, 9, 15, 16, 17, 31} {
 					out = append(out, kshape{
 						name: fmt.Sprintf("l%d/n%d", lambda, count), lambda: lambda, count: count,
 						outLen: 4*lambda/8 + 3, pad: 8,
@@ -275,6 +276,15 @@ var kernelSlots = []kslot{
 				out = append(out,
 					kshape{name: fmt.Sprintf("l%d/n4/short", lambda), lambda: lambda, count: 4, outLen: 1},
 					kshape{name: fmt.Sprintf("l%d/n8/tight", lambda), lambda: lambda, count: 8, outLen: 64},
+					// Lengths that end 17 to 31 bytes into a pair of blocks, in
+					// the first pair and in a later one, so that the slow path
+					// copies part of the second block, with 9 keys so that the
+					// vaes_avx2 kernels take them rather than aesni's.
+					kshape{name: fmt.Sprintf("l%d/n9/len20", lambda), lambda: lambda, count: 9, outLen: 20, pad: 8},
+					kshape{
+						name: fmt.Sprintf("l%d/n9/tail19", lambda), lambda: lambda, count: 9,
+						outLen: 4*lambda/8 + 19, pad: 8,
+					},
 				)
 			}
 
@@ -283,6 +293,11 @@ var kernelSlots = []kslot{
 		bench: []kshape{
 			{name: "l128/n16", lambda: 128, count: 16, outLen: 64},
 			{name: "l256/n16", lambda: 256, count: 16, outLen: 128},
+			// Counts below the 8 keys of a vaes_avx2 batch.
+			{name: "l128/n3", lambda: 128, count: 3, outLen: 64},
+			{name: "l128/n5", lambda: 128, count: 5, outLen: 64},
+			{name: "l256/n3", lambda: 256, count: 3, outLen: 128},
+			{name: "l256/n5", lambda: 256, count: 5, outLen: 128},
 		},
 		vary: func(s kshape, x, y uint16) kshape {
 			s.count, s.outLen = cycle(s.count, 1, 40, x), cycle(s.outLen, 1, 200, y)
@@ -294,10 +309,10 @@ var kernelSlots = []kslot{
 	{
 		name: "expandLevel",
 		shapes: func() []kshape {
-			out := make([]kshape, 0, 6*len(lambdas))
+			out := make([]kshape, 0, 9*len(lambdas))
 
 			for _, lambda := range lambdas {
-				for _, count := range []int{1, 5, 15, 16, 17, 33} {
+				for _, count := range []int{1, 5, 7, 8, 9, 15, 16, 17, 33} {
 					out = append(out, kshape{
 						name: fmt.Sprintf("l%d/n%d", lambda, count), lambda: lambda, count: count, first: 0xfffffff0,
 					})
