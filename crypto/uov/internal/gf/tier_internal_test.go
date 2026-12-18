@@ -2,7 +2,9 @@ package gf
 
 import (
 	"os"
+	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -57,6 +59,48 @@ func TestDefaultTier(t *testing.T) {
 
 	if got := Default().Name; got != want {
 		t.Errorf("Default() = %q, want %q", got, want)
+	}
+}
+
+// TestDefaultTierGODEBUG runs TestDefaultTier in a copy of the test binary with
+// the CPU feature that an accelerated tier needs switched off through GODEBUG,
+// and wants the generic tier. A tier whose feature the environment switches off
+// mustn't be picked, even though the hardware has it.
+//
+// A build without the tier skips its case.
+func TestDefaultTierGODEBUG(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct{ tier, godebug, want string }{
+		{"avx2", "cpu.avx2=off", "generic"},
+	}
+
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, wantDefaultEnv+"=") || strings.HasPrefix(kv, "GODEBUG=")
+	})
+
+	for _, test := range tests {
+		t.Run(test.godebug, func(t *testing.T) {
+			t.Parallel()
+
+			if !slices.ContainsFunc(Tiers(), func(tier *Tier) bool { return tier.Name == test.tier }) {
+				t.Skipf("this build has no %s tier", test.tier)
+			}
+
+			//nolint:gosec // the command is this test binary
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDefaultTier$", "-test.v")
+			cmd.Env = slices.Concat(env, []string{wantDefaultEnv + "=" + test.want, "GODEBUG=" + test.godebug})
+
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%s with GODEBUG=%s: %v\n%s", os.Args[0], test.godebug, err, out)
+			}
+
+			// A skipped child would pass as well, so ask for the test to have run.
+			if !strings.Contains(string(out), "--- PASS: TestDefaultTier ") {
+				t.Fatalf("the child did not run TestDefaultTier to a pass:\n%s", out)
+			}
+		})
 	}
 }
 
