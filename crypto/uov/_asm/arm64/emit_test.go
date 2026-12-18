@@ -24,6 +24,8 @@ func TestEmitterRules(t *testing.T) {
 			emit.opf("VPMULL2 V1.B16, V2.B16, V3.H8")
 			emit.opf("VTBL V1.B16, [V2.B16], V3.B16")
 			emit.opf("VEOR V1.B16, V2.B16, V3.B16")
+			emit.opf("VADD V1.B16, V2.B16, V3.B16")
+			emit.opf("VMOV R1, V2.D[0]")
 			emit.b("NE", "loop", "the count is public")
 			emit.cbz("R3", "loop", "the length is public")
 			emit.label("loop")

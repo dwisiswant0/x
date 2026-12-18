@@ -3580,3 +3580,30 @@ finish86:
 	B blocks80
 done82:
 	RET
+
+// func prepare16Tables(...)
+TEXT ·prepare16Tables(SB), NOSPLIT, $0-24
+	MOVD elems+0(FP), R0
+	MOVD out+8(FP), R1
+	MOVD n+16(FP), R2
+	CBZ R2, done87 // public: the number of elements is public
+	MOVD $0x706050403020100, R3
+	MOVD $0xf0e0d0c0b0a0908, R4
+	VMOV R3, V0.D[0]
+	VMOV R4, V0.D[1]
+	VMOVI $0xf, V31.B16
+loop88:
+	VLD1R.P 1(R0), [V1.B16]
+	VPMULL V0.B8, V1.B8, V2.H8
+	VPMULL2 V0.B16, V1.B16, V3.H8
+	VUZP1 V3.B16, V2.B16, V4.B16
+	VUSHR $4, V4.B16, V5.B16
+	VADD V5.B16, V5.B16, V6.B16
+	VEOR V5.B16, V6.B16, V6.B16
+	VAND V31.B16, V4.B16, V4.B16
+	VEOR V6.B16, V4.B16, V4.B16
+	FMOVQ.P F4, 16(R1)
+	SUBS $1, R2, R2
+	BNE loop88 // public: the number of elements is public
+done87:
+	RET

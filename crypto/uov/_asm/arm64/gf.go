@@ -82,6 +82,8 @@ func genGF(e *emitter) {
 			g.kernel()
 		}
 	}
+
+	genPrepare16(e)
 }
 
 // gen writes one kernel.
