@@ -69,13 +69,16 @@ var fields = []field{
 	}},
 }
 
-// genGF emits the kernels of both fields.
+// genGF emits the kernels of both fields: the multiply-add of each, and the
+// prepare of each (see prepare.go).
 func genGF() {
 	mask := ConstData("nibbleMask", U64(0x0f0f_0f0f_0f0f_0f0f))
 
 	for _, f := range fields {
 		genField(f, mask)
 	}
+
+	genPrepare()
 }
 
 // params are the registers that the code for every number of vectors shares.

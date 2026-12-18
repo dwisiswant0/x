@@ -3784,3 +3784,347 @@ mulAdd256Cols_1_sumsdone12:
 mulAdd256Cols_1_rowsdone8:
 	VZEROUPPER
 	RET
+
+DATA products16<>+0(SB)/8, $0x0000000000000000
+DATA products16<>+8(SB)/8, $0x0000000000000000
+DATA products16<>+16(SB)/8, $0x0706050403020100
+DATA products16<>+24(SB)/8, $0x0f0e0d0c0b0a0908
+DATA products16<>+32(SB)/8, $0x0e0c0a0806040200
+DATA products16<>+40(SB)/8, $0x0d0f090b05070103
+DATA products16<>+48(SB)/8, $0x090a0f0c05060300
+DATA products16<>+56(SB)/8, $0x020104070e0d080b
+DATA products16<>+64(SB)/8, $0x0f0b07030c080400
+DATA products16<>+72(SB)/8, $0x090d01050a0e0206
+DATA products16<>+80(SB)/8, $0x080d02070f0a0500
+DATA products16<>+88(SB)/8, $0x06030c0901040b0e
+DATA products16<>+96(SB)/8, $0x01070d0b0a0c0600
+DATA products16<>+104(SB)/8, $0x0402080e0f090305
+DATA products16<>+112(SB)/8, $0x0601080f090e0700
+DATA products16<>+120(SB)/8, $0x0b0c050204030a0d
+DATA products16<>+128(SB)/8, $0x0d050e060b030800
+DATA products16<>+136(SB)/8, $0x0109020a070f040c
+DATA products16<>+144(SB)/8, $0x0a030b0208010900
+DATA products16<>+152(SB)/8, $0x0e070f060c050d04
+DATA products16<>+160(SB)/8, $0x0309040e0d070a00
+DATA products16<>+168(SB)/8, $0x0c060b010208050f
+DATA products16<>+176(SB)/8, $0x040f010a0e050b00
+DATA products16<>+184(SB)/8, $0x0308060d09020c07
+DATA products16<>+192(SB)/8, $0x020e0905070b0c00
+DATA products16<>+200(SB)/8, $0x0804030f0d01060a
+DATA products16<>+208(SB)/8, $0x05080c0104090d00
+DATA products16<>+216(SB)/8, $0x070a0e03060b0f02
+DATA products16<>+224(SB)/8, $0x0c02030d010f0e00
+DATA products16<>+232(SB)/8, $0x050b0a0408060709
+DATA products16<>+240(SB)/8, $0x0b040609020d0f00
+DATA products16<>+248(SB)/8, $0x0a050708030c0e01
+GLOBL products16<>(SB), RODATA|NOPTR, $256
+
+// func prepare16Batches(elems *byte, out *byte, batches int)
+// Requires: AVX, AVX2
+TEXT ·prepare16Batches(SB), NOSPLIT, $256-24
+	MOVQ  elems+0(FP), AX
+	MOVQ  out+8(FP), CX
+	MOVQ  batches+16(FP), DX
+	TESTQ DX, DX
+
+	JZ prepare16Batches_done // public: the number of batches is public
+
+prepare16Batches_loop:
+	VMOVDQU        (AX), Y0
+	VBROADCASTI128 products16<>+0(SB), Y1
+	VPSHUFB        Y0, Y1, Y1
+	VBROADCASTI128 products16<>+128(SB), Y2
+	VPSHUFB        Y0, Y2, Y2
+	VPUNPCKLBW     Y2, Y1, Y3
+	VPUNPCKHBW     Y2, Y1, Y1
+	VMOVDQU        Y1, (SP)
+	VBROADCASTI128 products16<>+16(SB), Y1
+	VPSHUFB        Y0, Y1, Y1
+	VBROADCASTI128 products16<>+144(SB), Y2
+	VPSHUFB        Y0, Y2, Y2
+	VPUNPCKLBW     Y2, Y1, Y4
+	VPUNPCKHBW     Y2, Y1, Y1
+	VMOVDQU        Y1, 32(SP)
+	VBROADCASTI128 products16<>+32(SB), Y1
+	VPSHUFB        Y0, Y1, Y1
+	VBROADCASTI128 products16<>+160(SB), Y2
+	VPSHUFB        Y0, Y2, Y2
+	VPUNPCKLBW     Y2, Y1, Y5
+	VPUNPCKHBW     Y2, Y1, Y1
+	VMOVDQU        Y1, 64(SP)
+	VBROADCASTI128 products16<>+48(SB), Y1
+	VPSHUFB        Y0, Y1, Y1
+	VBROADCASTI128 products16<>+176(SB), Y2
+	VPSHUFB        Y0, Y2, Y2
+	VPUNPCKLBW     Y2, Y1, Y6
+	VPUNPCKHBW     Y2, Y1, Y1
+	VMOVDQU        Y1, 96(SP)
+	VBROADCASTI128 products16<>+64(SB), Y1
+	VPSHUFB        Y0, Y1, Y1
+	VBROADCASTI128 products16<>+192(SB), Y2
+	VPSHUFB        Y0, Y2, Y2
+	VPUNPCKLBW     Y2, Y1, Y7
+	VPUNPCKHBW     Y2, Y1, Y1
+	VMOVDQU        Y1, 128(SP)
+	VBROADCASTI128 products16<>+80(SB), Y1
+	VPSHUFB        Y0, Y1, Y1
+	VBROADCASTI128 products16<>+208(SB), Y2
+	VPSHUFB        Y0, Y2, Y2
+	VPUNPCKLBW     Y2, Y1, Y8
+	VPUNPCKHBW     Y2, Y1, Y1
+	VMOVDQU        Y1, 160(SP)
+	VBROADCASTI128 products16<>+96(SB), Y1
+	VPSHUFB        Y0, Y1, Y1
+	VBROADCASTI128 products16<>+224(SB), Y2
+	VPSHUFB        Y0, Y2, Y2
+	VPUNPCKLBW     Y2, Y1, Y9
+	VPUNPCKHBW     Y2, Y1, Y1
+	VMOVDQU        Y1, 192(SP)
+	VBROADCASTI128 products16<>+112(SB), Y1
+	VPSHUFB        Y0, Y1, Y1
+	VBROADCASTI128 products16<>+240(SB), Y2
+	VPSHUFB        Y0, Y2, Y0
+	VPUNPCKLBW     Y0, Y1, Y2
+	VPUNPCKHBW     Y0, Y1, Y1
+	VMOVDQU        Y1, 224(SP)
+	VPUNPCKLBW     Y7, Y3, Y0
+	VPUNPCKHBW     Y7, Y3, Y3
+	VPUNPCKLBW     Y8, Y4, Y1
+	VPUNPCKHBW     Y8, Y4, Y4
+	VPUNPCKLBW     Y9, Y5, Y7
+	VPUNPCKHBW     Y9, Y5, Y5
+	VPUNPCKLBW     Y2, Y6, Y8
+	VPUNPCKHBW     Y2, Y6, Y6
+	VPUNPCKLBW     Y7, Y0, Y2
+	VPUNPCKHBW     Y7, Y0, Y0
+	VPUNPCKLBW     Y5, Y3, Y7
+	VPUNPCKHBW     Y5, Y3, Y3
+	VPUNPCKLBW     Y8, Y1, Y5
+	VPUNPCKHBW     Y8, Y1, Y1
+	VPUNPCKLBW     Y6, Y4, Y8
+	VPUNPCKHBW     Y6, Y4, Y4
+	VPUNPCKLBW     Y5, Y2, Y6
+	VPUNPCKHBW     Y5, Y2, Y2
+	VPUNPCKLBW     Y1, Y0, Y5
+	VPUNPCKHBW     Y1, Y0, Y0
+	VPUNPCKLBW     Y8, Y7, Y1
+	VPUNPCKHBW     Y8, Y7, Y7
+	VPUNPCKLBW     Y4, Y3, Y8
+	VPUNPCKHBW     Y4, Y3, Y3
+	VMOVDQU        X6, (CX)
+	VEXTRACTI128   $0x01, Y6, 256(CX)
+	VMOVDQU        X2, 16(CX)
+	VEXTRACTI128   $0x01, Y2, 272(CX)
+	VMOVDQU        X5, 32(CX)
+	VEXTRACTI128   $0x01, Y5, 288(CX)
+	VMOVDQU        X0, 48(CX)
+	VEXTRACTI128   $0x01, Y0, 304(CX)
+	VMOVDQU        X1, 64(CX)
+	VEXTRACTI128   $0x01, Y1, 320(CX)
+	VMOVDQU        X7, 80(CX)
+	VEXTRACTI128   $0x01, Y7, 336(CX)
+	VMOVDQU        X8, 96(CX)
+	VEXTRACTI128   $0x01, Y8, 352(CX)
+	VMOVDQU        X3, 112(CX)
+	VEXTRACTI128   $0x01, Y3, 368(CX)
+	VMOVDQU        (SP), Y0
+	VMOVDQU        32(SP), Y1
+	VMOVDQU        64(SP), Y2
+	VMOVDQU        96(SP), Y3
+	VMOVDQU        128(SP), Y4
+	VMOVDQU        160(SP), Y5
+	VMOVDQU        192(SP), Y6
+	VMOVDQU        224(SP), Y7
+	VPUNPCKLBW     Y4, Y0, Y8
+	VPUNPCKHBW     Y4, Y0, Y0
+	VPUNPCKLBW     Y5, Y1, Y4
+	VPUNPCKHBW     Y5, Y1, Y1
+	VPUNPCKLBW     Y6, Y2, Y5
+	VPUNPCKHBW     Y6, Y2, Y2
+	VPUNPCKLBW     Y7, Y3, Y6
+	VPUNPCKHBW     Y7, Y3, Y3
+	VPUNPCKLBW     Y5, Y8, Y7
+	VPUNPCKHBW     Y5, Y8, Y8
+	VPUNPCKLBW     Y2, Y0, Y5
+	VPUNPCKHBW     Y2, Y0, Y0
+	VPUNPCKLBW     Y6, Y4, Y2
+	VPUNPCKHBW     Y6, Y4, Y4
+	VPUNPCKLBW     Y3, Y1, Y6
+	VPUNPCKHBW     Y3, Y1, Y1
+	VPUNPCKLBW     Y2, Y7, Y3
+	VPUNPCKHBW     Y2, Y7, Y7
+	VPUNPCKLBW     Y4, Y8, Y2
+	VPUNPCKHBW     Y4, Y8, Y8
+	VPUNPCKLBW     Y6, Y5, Y4
+	VPUNPCKHBW     Y6, Y5, Y5
+	VPUNPCKLBW     Y1, Y0, Y6
+	VPUNPCKHBW     Y1, Y0, Y0
+	VMOVDQU        X3, 128(CX)
+	VEXTRACTI128   $0x01, Y3, 384(CX)
+	VMOVDQU        X7, 144(CX)
+	VEXTRACTI128   $0x01, Y7, 400(CX)
+	VMOVDQU        X2, 160(CX)
+	VEXTRACTI128   $0x01, Y2, 416(CX)
+	VMOVDQU        X8, 176(CX)
+	VEXTRACTI128   $0x01, Y8, 432(CX)
+	VMOVDQU        X4, 192(CX)
+	VEXTRACTI128   $0x01, Y4, 448(CX)
+	VMOVDQU        X5, 208(CX)
+	VEXTRACTI128   $0x01, Y5, 464(CX)
+	VMOVDQU        X6, 224(CX)
+	VEXTRACTI128   $0x01, Y6, 480(CX)
+	VMOVDQU        X0, 240(CX)
+	VEXTRACTI128   $0x01, Y0, 496(CX)
+	ADDQ           $0x20, AX
+	ADDQ           $0x00000200, CX
+	DECQ           DX
+
+	JNZ prepare16Batches_loop // public: the number of batches is public
+
+prepare16Batches_done:
+	VZEROUPPER
+	RET
+
+DATA images256<>+0(SB)/8, $0x8040201008040201
+DATA images256<>+8(SB)/8, $0x8040201008040201
+DATA images256<>+16(SB)/8, $0x8040201008040201
+DATA images256<>+24(SB)/8, $0x8040201008040201
+DATA images256<>+32(SB)/8, $0x1b80402010080402
+DATA images256<>+40(SB)/8, $0x1b80402010080402
+DATA images256<>+48(SB)/8, $0x1b80402010080402
+DATA images256<>+56(SB)/8, $0x1b80402010080402
+DATA images256<>+64(SB)/8, $0x361b804020100804
+DATA images256<>+72(SB)/8, $0x361b804020100804
+DATA images256<>+80(SB)/8, $0x361b804020100804
+DATA images256<>+88(SB)/8, $0x361b804020100804
+DATA images256<>+96(SB)/8, $0x6c361b8040201008
+DATA images256<>+104(SB)/8, $0x6c361b8040201008
+DATA images256<>+112(SB)/8, $0x6c361b8040201008
+DATA images256<>+120(SB)/8, $0x6c361b8040201008
+DATA images256<>+128(SB)/8, $0xd86c361b80402010
+DATA images256<>+136(SB)/8, $0xd86c361b80402010
+DATA images256<>+144(SB)/8, $0xd86c361b80402010
+DATA images256<>+152(SB)/8, $0xd86c361b80402010
+DATA images256<>+160(SB)/8, $0xabd86c361b804020
+DATA images256<>+168(SB)/8, $0xabd86c361b804020
+DATA images256<>+176(SB)/8, $0xabd86c361b804020
+DATA images256<>+184(SB)/8, $0xabd86c361b804020
+DATA images256<>+192(SB)/8, $0x4dabd86c361b8040
+DATA images256<>+200(SB)/8, $0x4dabd86c361b8040
+DATA images256<>+208(SB)/8, $0x4dabd86c361b8040
+DATA images256<>+216(SB)/8, $0x4dabd86c361b8040
+DATA images256<>+224(SB)/8, $0x9a4dabd86c361b80
+DATA images256<>+232(SB)/8, $0x9a4dabd86c361b80
+DATA images256<>+240(SB)/8, $0x9a4dabd86c361b80
+DATA images256<>+248(SB)/8, $0x9a4dabd86c361b80
+GLOBL images256<>(SB), RODATA|NOPTR, $256
+
+DATA selections256<>+0(SB)/8, $0x0080008000800080
+DATA selections256<>+8(SB)/8, $0x0080008000800080
+DATA selections256<>+16(SB)/8, $0x0480048004800480
+DATA selections256<>+24(SB)/8, $0x0480048004800480
+DATA selections256<>+32(SB)/8, $0x0101808001018080
+DATA selections256<>+40(SB)/8, $0x0101808001018080
+DATA selections256<>+48(SB)/8, $0x0505808005058080
+DATA selections256<>+56(SB)/8, $0x0505808005058080
+DATA selections256<>+64(SB)/8, $0x0202020280808080
+DATA selections256<>+72(SB)/8, $0x0202020280808080
+DATA selections256<>+80(SB)/8, $0x0606060680808080
+DATA selections256<>+88(SB)/8, $0x0606060680808080
+DATA selections256<>+96(SB)/8, $0x8080808080808080
+DATA selections256<>+104(SB)/8, $0x0303030303030303
+DATA selections256<>+112(SB)/8, $0x8080808080808080
+DATA selections256<>+120(SB)/8, $0x0707070707070707
+GLOBL selections256<>(SB), RODATA|NOPTR, $128
+
+// func prepare256Batches(elems *byte, out *byte, batches int)
+// Requires: AVX, AVX2
+TEXT ·prepare256Batches(SB), NOSPLIT, $0-24
+	MOVQ  elems+0(FP), AX
+	MOVQ  out+8(FP), CX
+	MOVQ  batches+16(FP), DX
+	TESTQ DX, DX
+
+	JZ prepare256Batches_done // public: the number of batches is public
+
+prepare256Batches_loop:
+	VPMOVZXBQ (AX), Y0
+	VPSHUFD   $0xa0, Y0, Y0
+	VPXOR     Y1, Y1, Y1
+	VPSLLD    $0x1f, Y0, Y2
+	VPSRAD    $0x1f, Y2, Y2
+	VPAND     images256<>+0(SB), Y2, Y2
+	VPXOR     Y2, Y1, Y1
+	VPSLLD    $0x1e, Y0, Y2
+	VPSRAD    $0x1f, Y2, Y2
+	VPAND     images256<>+32(SB), Y2, Y2
+	VPXOR     Y2, Y1, Y1
+	VPSLLD    $0x1d, Y0, Y2
+	VPSRAD    $0x1f, Y2, Y2
+	VPAND     images256<>+64(SB), Y2, Y2
+	VPXOR     Y2, Y1, Y1
+	VPSLLD    $0x1c, Y0, Y2
+	VPSRAD    $0x1f, Y2, Y2
+	VPAND     images256<>+96(SB), Y2, Y2
+	VPXOR     Y2, Y1, Y1
+	VPSLLD    $0x1b, Y0, Y2
+	VPSRAD    $0x1f, Y2, Y2
+	VPAND     images256<>+128(SB), Y2, Y2
+	VPXOR     Y2, Y1, Y1
+	VPSLLD    $0x1a, Y0, Y2
+	VPSRAD    $0x1f, Y2, Y2
+	VPAND     images256<>+160(SB), Y2, Y2
+	VPXOR     Y2, Y1, Y1
+	VPSLLD    $0x19, Y0, Y2
+	VPSRAD    $0x1f, Y2, Y2
+	VPAND     images256<>+192(SB), Y2, Y2
+	VPXOR     Y2, Y1, Y1
+	VPSLLD    $0x18, Y0, Y2
+	VPSRAD    $0x1f, Y2, Y2
+	VPAND     images256<>+224(SB), Y2, Y2
+	VPXOR     Y2, Y1, Y1
+	VPERMQ    $0x00, Y1, Y0
+	VPSHUFB   selections256<>+0(SB), Y0, Y2
+	VPSHUFB   selections256<>+32(SB), Y0, Y3
+	VPXOR     Y3, Y2, Y2
+	VPSHUFB   selections256<>+64(SB), Y0, Y3
+	VPXOR     Y3, Y2, Y2
+	VPSHUFB   selections256<>+96(SB), Y0, Y3
+	VPXOR     Y3, Y2, Y2
+	VMOVDQU   Y2, (CX)
+	VPERMQ    $0x55, Y1, Y0
+	VPSHUFB   selections256<>+0(SB), Y0, Y2
+	VPSHUFB   selections256<>+32(SB), Y0, Y3
+	VPXOR     Y3, Y2, Y2
+	VPSHUFB   selections256<>+64(SB), Y0, Y3
+	VPXOR     Y3, Y2, Y2
+	VPSHUFB   selections256<>+96(SB), Y0, Y3
+	VPXOR     Y3, Y2, Y2
+	VMOVDQU   Y2, 32(CX)
+	VPERMQ    $0xaa, Y1, Y0
+	VPSHUFB   selections256<>+0(SB), Y0, Y2
+	VPSHUFB   selections256<>+32(SB), Y0, Y3
+	VPXOR     Y3, Y2, Y2
+	VPSHUFB   selections256<>+64(SB), Y0, Y3
+	VPXOR     Y3, Y2, Y2
+	VPSHUFB   selections256<>+96(SB), Y0, Y3
+	VPXOR     Y3, Y2, Y2
+	VMOVDQU   Y2, 64(CX)
+	VPERMQ    $0xff, Y1, Y0
+	VPSHUFB   selections256<>+0(SB), Y0, Y1
+	VPSHUFB   selections256<>+32(SB), Y0, Y2
+	VPXOR     Y2, Y1, Y1
+	VPSHUFB   selections256<>+64(SB), Y0, Y2
+	VPXOR     Y2, Y1, Y1
+	VPSHUFB   selections256<>+96(SB), Y0, Y2
+	VPXOR     Y2, Y1, Y1
+	VMOVDQU   Y1, 96(CX)
+	ADDQ      $0x04, AX
+	ADDQ      $0x80, CX
+	DECQ      DX
+
+	JNZ prepare256Batches_loop // public: the number of batches is public
+
+prepare256Batches_done:
+	VZEROUPPER
+	RET

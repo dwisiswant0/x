@@ -11,7 +11,9 @@ package gf
 //
 // The kernels are in _asm/amd64. A call updates one chunk of the columns, in
 // 1 to 6 vectors, of every row of C, as simd.rs's columns does. The loop over
-// the chunks is here.
+// the chunks is here. Prepare takes whole batches of elements, as the crate's
+// does: 32 for GF(16) and 4 for GF(256), the elements that its kernels turn
+// into multipliers together.
 
 const (
 	vecLen = 32 // the size in bytes of a ymm register
@@ -19,6 +21,9 @@ const (
 	tableLen           = 16           // the size in bytes of a table of 16 products
 	multiplierLenGF16  = tableLen     // the size in bytes of a GF(16) multiplier
 	multiplierLenGF256 = 2 * tableLen // the size in bytes of a GF(256) multiplier
+
+	batchGF16  = 32 // the elements that the GF(16) kernel prepares at once, one in each byte of a ymm register
+	batchGF256 = 4  // the elements that the GF(256) kernel prepares at once, one in each qword of a ymm register
 )
 
 // avx2GF16 and avx2GF256 are the avx2 kernels of GF(16) and GF(256).
@@ -26,10 +31,12 @@ const (
 //nolint:gochecknoglobals // immutable kernel tables, as the tiers that hold them
 var (
 	avx2GF16 = &Field{
-		Bits: bits16, MultiplierLen: multiplierLenGF16, Batch: 1, Prepare: prepareAVX2GF16, MulAdd: mulAddAVX2GF16,
+		Bits: bits16, MultiplierLen: multiplierLenGF16, Batch: batchGF16,
+		Prepare: prepareAVX2GF16, MulAdd: mulAddAVX2GF16,
 	}
 	avx2GF256 = &Field{
-		Bits: bits256, MultiplierLen: multiplierLenGF256, Batch: 1, Prepare: prepareAVX2GF256, MulAdd: mulAddAVX2GF256,
+		Bits: bits256, MultiplierLen: multiplierLenGF256, Batch: batchGF256,
+		Prepare: prepareAVX2GF256, MulAdd: mulAddAVX2GF256,
 	}
 )
 
@@ -50,75 +57,56 @@ func mulAdd16Cols(vectors int, a *byte, stride int, b *byte, inner int, c *byte,
 //uov:ct
 func mulAdd256Cols(vectors int, a *byte, stride int, b *byte, inner int, c *byte, rows, rowLen, last int)
 
+// prepare16Batches writes to out the tables of the elements that start at
+// elems, in their order: 16 bytes each. It takes batches groups of batchGF16
+// elements.
+//
+//go:noescape
+//uov:ct
+func prepare16Batches(elems, out *byte, batches int)
+
+// prepare256Batches is prepare16Batches for GF(256): groups of batchGF256
+// elements, and 32 bytes each.
+//
+//go:noescape
+//uov:ct
+func prepare256Batches(elems, out *byte, batches int)
+
+// checkPrepare checks the arguments of a Prepare of multipliers of
+// multiplierLen bytes in batches of batch elements, and returns the number of
+// batches. The kernels read the batches of elems and write the multipliers of
+// every element to out, and nothing else.
+func checkPrepare(elems, out []byte, batch, multiplierLen int) int {
+	if len(elems)%batch != 0 {
+		panic("gf: the elements are not a whole number of batches")
+	}
+
+	// Divide instead of multiplying, so that the product can't overflow.
+	if len(out)/multiplierLen < len(elems) {
+		panic("gf: out is shorter than the multipliers of the elements")
+	}
+
+	return len(elems) / batch
+}
+
 // prepareAVX2GF16 writes to out the table of each element of elems.
 func prepareAVX2GF16(elems, out []byte) {
-	for i, elem := range elems {
-		table := table16(elem)
-
-		copy(out[i*multiplierLenGF16:], table[:])
+	batches := checkPrepare(elems, out, batchGF16, multiplierLenGF16)
+	if batches == 0 {
+		return
 	}
+
+	prepare16Batches(&elems[0], &out[0], batches)
 }
 
 // prepareAVX2GF256 writes to out the two tables of each element of elems.
 func prepareAVX2GF256(elems, out []byte) {
-	for i, elem := range elems {
-		tables := tables256(elem)
-
-		copy(out[i*multiplierLenGF256:], tables[:])
-	}
-}
-
-// nibbles holds the number i in nibble i.
-const nibbles = 0xfedc_ba98_7654_3210
-
-// The indexes of the lookups of a GF(256) element, 8 to a word: 0 to 7 and 8
-// to 15 for the low nibble, and the same in the high nibble.
-const (
-	lowIndexes0   = 0x0706_0504_0302_0100
-	lowIndexes8   = 0x0f0e_0d0c_0b0a_0908
-	highIndexes0  = 0x7060_5040_3020_1000
-	highIndexes8  = 0xf0e0_d0c0_b0a0_9080
-	tables256Word = multiplierLenGF256 / wordLen
-)
-
-// table16 returns the table of the GF(16) element a: its product with i at
-// byte i. It puts 0 to 15 in the nibbles of one word and multiplies them all
-// at once, so no step depends on a.
-//
-//uov:ct
-func table16(a byte) [tableLen]byte {
-	products := multiply(nibbles, spread(uint64(a), bits16), bits16)
-
-	var table [tableLen]byte
-
-	for i := range uint(tableLen) {
-		table[i] = byte(products >> (bits16 * i) & (1<<bits16 - 1))
+	batches := checkPrepare(elems, out, batchGF256, multiplierLenGF256)
+	if batches == 0 {
+		return
 	}
 
-	return table
-}
-
-// tables256 returns the two tables of the GF(256) element a: its products with
-// 0x00 to 0x0f, and with 0x00 to 0xf0.
-//
-//uov:ct
-func tables256(a byte) [multiplierLenGF256]byte {
-	mult := spread(uint64(a), bits256)
-
-	words := [tables256Word]uint64{
-		multiply(lowIndexes0, mult, bits256),
-		multiply(lowIndexes8, mult, bits256),
-		multiply(highIndexes0, mult, bits256),
-		multiply(highIndexes8, mult, bits256),
-	}
-
-	var tables [multiplierLenGF256]byte
-
-	for i, word := range words {
-		store64(tables[wordLen*i:], word)
-	}
-
-	return tables
+	prepare256Batches(&elems[0], &out[0], batches)
 }
 
 // checkMulAdd checks the arguments of a MulAdd with multipliers of
