@@ -32,18 +32,26 @@ func verify(tier *gf.Tier, pub *PublicKey, msg, sig []byte, newXOF func() hash.X
 	x := f.NewMultipliers(prepared, elems, w)
 
 	// Row i of px is row i of P times w. The rows of P1, then of P2, then of
-	// P3, follow each other in the key.
+	// P3, follow each other in the key, and those of P1 and P3 start on the
+	// diagonal. The loops call MulAdd themselves, because a helper around it
+	// is too big to inline and would add a call per row.
 	entries := pub.pk
 	for i := range v {
-		entries = addRowProduct(x, entries, px[i*mb:(i+1)*mb], i, v-i)
+		row := entries[:(v-i)*mb]
+		x.MulAdd(i, 0, row, px[i*mb:(i+1)*mb], mb)
+		entries = entries[len(row):]
 	}
 
 	for i := range v {
-		entries = addRowProduct(x, entries, px[i*mb:(i+1)*mb], v, n-v)
+		row := entries[:(n-v)*mb]
+		x.MulAdd(v, 0, row, px[i*mb:(i+1)*mb], mb)
+		entries = entries[len(row):]
 	}
 
 	for i := v; i < n; i++ {
-		entries = addRowProduct(x, entries, px[i*mb:(i+1)*mb], i, n-i)
+		row := entries[:(n-i)*mb]
+		x.MulAdd(i, 0, row, px[i*mb:(i+1)*mb], mb)
+		entries = entries[len(row):]
 	}
 
 	x.MulAdd(0, n, px, y, mb)
