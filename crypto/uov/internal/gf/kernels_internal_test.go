@@ -76,31 +76,31 @@ func diffMulAdd(tb testing.TB, f *Field, s shape, rng *rand.ChaCha8) {
 }
 
 // rowLens are the row lengths that the protocol uses, for the four sets, and
-// those around the widths of the vectors that the kernels work on.
+// others around the widths of the vectors that the kernels work on.
 //
 //nolint:gochecknoglobals // read-only test data
 var rowLens = []int{
-	32, 33, 45, 47, 48, 63, 64, 65, 72, 74, 95, 96, 97, 127, 128, 129, 193, 259, // mb, vb and row lengths
-	2025, 2048, 5184, 9216, // o*mb, the rows of S
+	32, 45, 72, 96, // mb, the m-vectors
+	48, 74, 121, 163, // vb, the vinegar vectors
+	2048, 2025, 5184, 9216, // o*mb, the rows of S
+	33, 47, 63, 64, 65, 95, 97, 127, 128, 129, 193, 259, // around 16 and 32
 }
 
-// kernelShapes returns the shapes that TestKernelShapes runs: every number of
-// rows and of products up to 9, at the row lengths of rowLens, with a stride
-// of 0, of the number of products, and of 3 more. The long rows only get the
-// shapes of a few products.
-func kernelShapes() []shape {
+// kernelShapes returns the shapes that TestKernelShapes runs at one row
+// length: every number of rows and of products up to 9, with a stride of 0, of
+// the number of products, and of 3 more. Long rows only get the shapes of a
+// few products.
+func kernelShapes(rowLen int) []shape {
 	var shapes []shape
 
-	for _, rowLen := range rowLens {
-		for rows := range 10 {
-			for inner := range 10 {
-				if rows*inner*rowLen > 1<<16 {
-					continue
-				}
+	for rows := range 10 {
+		for inner := range 10 {
+			if rows*inner*rowLen > 1<<16 {
+				continue
+			}
 
-				for _, stride := range []int{0, inner, inner + 3} {
-					shapes = append(shapes, shape{rows, inner, stride, rows % 3, rowLen})
-				}
+			for _, stride := range []int{0, inner, inner + 3} {
+				shapes = append(shapes, shape{rows, inner, stride, rows % 3, rowLen})
 			}
 		}
 	}
@@ -122,7 +122,9 @@ func acceleratedTiers() []*Tier {
 }
 
 // TestKernelShapes compares every accelerated kernel with the generic one, for
-// the shapes of kernelShapes.
+// the shapes of kernelShapes at each row length of rowLens. Each row length is
+// a subtest, so that its guard pages go before the next one's: all of them at
+// once would come near Linux's default limit of 65530 memory map areas.
 func TestKernelShapes(t *testing.T) {
 	t.Parallel()
 
@@ -133,8 +135,12 @@ func TestKernelShapes(t *testing.T) {
 			rng := newRand(3)
 
 			for _, field := range []*Field{tier.GF16, tier.GF256} {
-				for _, s := range kernelShapes() {
-					diffMulAdd(t, field, s, rng)
+				for _, rowLen := range rowLens {
+					t.Run(fmt.Sprintf("GF%d/%d", 1<<field.Bits, rowLen), func(t *testing.T) {
+						for _, s := range kernelShapes(rowLen) {
+							diffMulAdd(t, field, s, rng)
+						}
+					})
 				}
 			}
 		})
@@ -174,8 +180,14 @@ type recorder struct {
 
 func (r *recorder) Fatalf(string, ...any) { r.failed = true }
 
+// bytePast returns the address of the byte after x.
+func bytePast(x []byte) *byte {
+	return (*byte)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(x)), len(x))) //nolint:gosec // the point of the tests
+}
+
 // TestDiffMulAdd checks that diffMulAdd passes the generic kernels and fails
-// kernels that compute a wrong product or write past their output.
+// kernels that compute a wrong product, write past their output, or read past
+// an input.
 func TestDiffMulAdd(t *testing.T) {
 	t.Parallel()
 
@@ -190,8 +202,8 @@ func TestDiffMulAdd(t *testing.T) {
 	past := *Generic256
 	past.MulAdd = func(a []byte, stride int, b, c []byte, rowLen int) {
 		Generic256.MulAdd(a, stride, b, c, rowLen)
-		after := (*byte)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(c)), len(c))) //nolint:gosec // the point of the test
-		*after ^= 1
+
+		*bytePast(c) ^= 1
 	}
 
 	for _, kernel := range []struct {
@@ -210,5 +222,44 @@ func TestDiffMulAdd(t *testing.T) {
 		if rec.failed != kernel.fail {
 			t.Errorf("diffMulAdd of %s failed: %v, want %v", kernel.name, rec.failed, kernel.fail)
 		}
+	}
+
+	for _, input := range []struct {
+		name string
+		pick func(a, b []byte) []byte
+	}{
+		{"the multipliers", func(a, _ []byte) []byte { return a }},
+		{"B", func(_, b []byte) []byte { return b }},
+	} {
+		t.Run("a read past "+input.name, func(t *testing.T) {
+			t.Parallel()
+			checkReadPast(t, call, input.pick)
+		})
+	}
+}
+
+// checkReadPast checks that diffMulAdd faults on a kernel that reads the byte
+// after the input that pick returns.
+func checkReadPast(t *testing.T, call shape, pick func(a, b []byte) []byte) {
+	t.Helper()
+
+	if !uovtest.HasGuardPage {
+		t.Skip("this system has no guard page")
+	}
+
+	var end uintptr
+
+	bad := *Generic256
+	bad.MulAdd = func(a []byte, stride int, b, c []byte, rowLen int) {
+		past := bytePast(pick(a, b))
+		end = uintptr(unsafe.Pointer(past)) //nolint:gosec // the point of the test
+		c[0] ^= *past
+
+		Generic256.MulAdd(a, stride, b, c, rowLen)
+	}
+
+	addr, faulted := uovtest.Faulted(func() { diffMulAdd(&recorder{TB: t, failed: false}, &bad, call, newRand(4)) })
+	if !faulted || addr != end {
+		t.Errorf("faulted = %v at %#x, want a fault at %#x, the byte after the input", faulted, addr, end)
 	}
 }

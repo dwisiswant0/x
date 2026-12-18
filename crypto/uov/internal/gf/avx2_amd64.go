@@ -14,12 +14,7 @@ package gf
 // the chunks is here.
 
 const (
-	vecLen  = 32 // the size in bytes of a ymm register
-	maxVecs = 6  // the most vectors that a kernel call updates
-
-	// splitVecs is the size of the first chunk of a row of maxVecs+1 vectors.
-	// The 3 that follow make a chunk of their own: see [columns].
-	splitVecs = 4
+	vecLen = 32 // the size in bytes of a ymm register
 
 	tableLen           = 16           // the size in bytes of a table of 16 products
 	multiplierLenGF16  = tableLen     // the size in bytes of a GF(16) multiplier
@@ -126,29 +121,6 @@ func tables256(a byte) [multiplierLenGF256]byte {
 	return tables
 }
 
-// columns returns the number of vectors that the kernel updates for the chunk
-// that starts at pos, and the offset from pos of the last of them.
-//
-// A chunk takes up to maxVecs vectors. Its last vector is the one that ends at
-// the end of the row if the row doesn't have room for as many whole vectors, so
-// it may overlap the one before it. The rest of the row after a chunk must
-// therefore hold two vectors or more: with less, the next chunk's last vector
-// would reach back into this chunk and add to its bytes again. A row of
-// maxVecs+1 vectors is split in 4 and 3 for this reason, as simd.rs does, and
-// the other lengths already leave at least 2.
-func columns(rowLen, pos int) (int, int) {
-	vectors := (rowLen - pos + vecLen - 1) / vecLen
-
-	switch {
-	case vectors == maxVecs+1:
-		vectors = splitVecs
-	case vectors > maxVecs:
-		vectors = maxVecs
-	}
-
-	return vectors, min(pos+(vectors-1)*vecLen, rowLen-vecLen) - pos
-}
-
 // checkMulAdd checks the arguments of a MulAdd with multipliers of
 // multiplierLen bytes, and returns the number of rows of C and of B. The
 // kernels read a up to the last multiplier that the rows use, and the rows of b
@@ -201,7 +173,7 @@ func mulAddAVX2(gf16 bool, a []byte, stride int, b, c []byte, rowLen int) {
 	first := &a[0]
 
 	for pos := 0; pos < rowLen; {
-		vectors, last := columns(rowLen, pos)
+		vectors, last := columns(rowLen, pos, vecLen)
 
 		if gf16 {
 			mulAdd16Cols(vectors, first, stride, &b[pos], inner, &c[pos], rows, rowLen, last)

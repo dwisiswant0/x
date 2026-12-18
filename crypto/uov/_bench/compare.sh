@@ -9,7 +9,9 @@
 #
 #	-tier        The Go tier to run. rust-uov always runs its fastest backend,
 #	             so name the tier that matches it: avx2 on an amd64 CPU
-#	             without GFNI, gfni on one with it, and neon on arm64.
+#	             without GFNI, and neon on arm64. On a CPU with GFNI, rust-uov
+#	             runs its gfni backend, which this module doesn't have, so the
+#	             comparison isn't like for like.
 #	-count       How many times to repeat each Rust and Go run, for benchstat.
 #	             The default is 10.
 #	-keygen      Iterations of key generation per run. The default is 5.

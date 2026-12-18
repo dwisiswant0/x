@@ -67,7 +67,8 @@ func TestDefaultTier(t *testing.T) {
 // and wants the generic tier. A tier whose feature the environment switches off
 // mustn't be picked, even though the hardware has it.
 //
-// A build without the tier skips its case.
+// A build without the tier, or a CPU that can't run it, skips its case: there
+// the child would get generic whatever GODEBUG says.
 func TestDefaultTierGODEBUG(t *testing.T) {
 	t.Parallel()
 
@@ -83,8 +84,8 @@ func TestDefaultTierGODEBUG(t *testing.T) {
 		t.Run(test.godebug, func(t *testing.T) {
 			t.Parallel()
 
-			if !slices.ContainsFunc(Tiers(), func(tier *Tier) bool { return tier.Name == test.tier }) {
-				t.Skipf("this build has no %s tier", test.tier)
+			if !slices.ContainsFunc(Tiers(), func(tier *Tier) bool { return tier.Name == test.tier && tier.Usable() }) {
+				t.Skipf("this build has no %s tier, or this CPU can't run it", test.tier)
 			}
 
 			//nolint:gosec // the command is this test binary

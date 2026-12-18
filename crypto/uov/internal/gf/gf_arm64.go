@@ -7,14 +7,8 @@ package gf
 // needs the cryptographic extension, and the generator refuses it.
 
 const (
-	vectorLen  = 16 // the size in bytes of a vector register
-	minRowLen  = 2 * vectorLen
-	maxVectors = 6 // the most vectors that one call of a kernel updates in each row
-
-	// splitVectors is the number of vectors left that goes in two calls, of
-	// firstSplit and the rest, because a call of one would overlap the previous.
-	splitVectors = maxVectors + 1
-	firstSplit   = 4
+	vectorLen = 16 // the size in bytes of a vector register
+	minRowLen = 2 * vectorLen
 
 	multiplierLen16Neon  = 16 // a table of the products of a and the 16 elements
 	multiplierLen256Neon = 1  // the element
@@ -102,11 +96,10 @@ func mulAddNEON256(a []byte, stride int, b, c []byte, rowLen int) {
 	mulAddNEON(&kernels256, multiplierLen256Neon, a, stride, b, c, rowLen)
 }
 
-// mulAddNEON computes C += A·B in chunks of columns, as rust-uov's
-// simd.rs does: each call of a kernel updates the same vectors of every row of
-// c. The last vector of a chunk can overlap the one before, which is
-// harmless within a call, because the kernel reads every vector of a row of c
-// before it writes any, so no chunk overlaps another.
+// mulAddNEON computes C += A·B in the chunks of columns that [columns] picks:
+// each call of a kernel updates the same vectors of every row of c. The last
+// vector of a chunk can overlap the one before, which is harmless because the
+// kernel reads every vector of a row of c before it writes any.
 //
 //nolint:varnamelen // a, b and c are the matrices of C += A·B
 func mulAddNEON(kernels *[maxVectors + 1]kernel, multiplierLen int, a []byte, stride int, b, c []byte, rowLen int) {
@@ -127,17 +120,9 @@ func mulAddNEON(kernels *[maxVectors + 1]kernel, multiplierLen int, a []byte, st
 	}
 
 	for pos := 0; pos < rowLen; {
-		// The last two vectors of a row can overlap, so they go in the same
-		// call: 7 vectors left are 4 and 3, and not 6 and 1.
-		vectors := (rowLen - pos + vectorLen - 1) / vectorLen
-		if vectors == splitVectors {
-			vectors = firstSplit
-		}
+		vectors, last := columns(rowLen, pos, vectorLen)
 
-		vectors = min(vectors, maxVectors)
-		last := min(pos+(vectors-1)*vectorLen, rowLen-vectorLen)
-
-		kernels[vectors](&a[0], stride, &b[pos], rowLen, inner, &c[pos], rows, last-pos)
+		kernels[vectors](&a[0], stride, &b[pos], rowLen, inner, &c[pos], rows, last)
 
 		pos += vectors * vectorLen
 	}
