@@ -34,6 +34,30 @@ const (
 // block has none left, and one set.
 type shape struct{ rows, parts int }
 
+// vector is the register width of a tier: the registers that hold a vector of B
+// or a sum, and the instructions that zero, xor and move them. The VEX forms of
+// ymm and the EVEX forms of zmm are different instructions, and the skeleton
+// doesn't tell them apart. The generator doesn't spill, so a block has to fit
+// in the 16 ymm registers or the 32 zmm registers.
+type vector struct {
+	len  int                // the size in bytes of a register
+	reg  func() VecVirtual  // allocates a register
+	zero func(r VecVirtual) // zeroes r without reading it
+	xor  func(a, b, dst Op) // dst = a ^ b
+	move func(src, dst Op)  // moves between a register and memory
+}
+
+// ymm is the vector of the avx2 and gfni tiers.
+//
+//nolint:gochecknoglobals // a read-only value, as the tier tables are
+var ymm = vector{
+	len:  vecLen,
+	reg:  YMM,
+	zero: func(r VecVirtual) { VPXOR(r, r, r) },
+	xor:  func(a, b, dst Op) { VPXOR(a, b, dst) },
+	move: func(src, dst Op) { VMOVDQU(src, dst) },
+}
+
 // arith is the arithmetic of one field in one tier. The kernels hold the
 // registers that it returns and pass them back, and don't look inside.
 type arith interface {
@@ -59,9 +83,11 @@ type field struct {
 	mult int    // the size in bytes of a multiplier
 	sums int    // the registers of the sum of a vector
 
-	// shapes[n-1] is the shape of the kernel that updates n vectors. The
-	// generator doesn't spill, so a block has to fit in the 16 registers of
-	// ymm.
+	// vec is the register width of the kernel.
+	vec vector
+
+	// shapes[n-1] is the shape of the kernel that updates n vectors. A block
+	// has to fit in the registers of vec.
 	shapes [maxVec]shape
 
 	// newArith emits the code that sets up the arithmetic, and returns it. The
@@ -226,10 +252,10 @@ func (k *kernel) newSums(rows, parts int) [][][][]VecVirtual {
 				sums[part][r][n] = make([]VecVirtual, k.f.sums)
 
 				for i := range sums[part][r][n] {
-					sum := YMM()
+					sum := k.f.vec.reg()
 					sums[part][r][n][i] = sum
 
-					VPXOR(sum, sum, sum)
+					k.f.vec.zero(sum)
 				}
 			}
 		}
@@ -245,7 +271,7 @@ func (k *kernel) vec(row Register, n int) Mem {
 		return atIdx(row, k.p.last, 1, 0)
 	}
 
-	return at(row, n*vecLen)
+	return at(row, n*k.f.vec.len)
 }
 
 // multiplier returns the memory operand of the multiplier of row r of a block,
@@ -285,7 +311,7 @@ func (k *kernel) step(rows int, sums [][][]VecVirtual, aK, bK Register, j int) {
 		vs[n] = k.p.arith.load(k.vec(bK, n))
 	}
 
-	product := YMM()
+	product := k.f.vec.reg()
 
 	for r := range rows {
 		mult := k.p.arith.loadMultiplier(k.multiplier(aK, r, j))
@@ -308,19 +334,19 @@ func (k *kernel) finish(rows int, sums [][][][]VecVirtual) {
 
 			for _, part := range sums[1:] {
 				for i := range sum {
-					VPXOR(part[r][n][i], sum[i], sum[i])
+					k.f.vec.xor(part[r][n][i], sum[i], sum[i])
 				}
 			}
 
 			k.p.arith.reduce(sum)
 
-			VPXOR(k.vec(k.p.c, n), sum[0], sum[0])
+			k.f.vec.xor(k.vec(k.p.c, n), sum[0], sum[0])
 
 			results[n] = sum[0]
 		}
 
 		for n := range k.n {
-			VMOVDQU(results[n], k.vec(k.p.c, n))
+			k.f.vec.move(results[n], k.vec(k.p.c, n))
 		}
 
 		ADDQ(k.p.rowLen, k.p.c)

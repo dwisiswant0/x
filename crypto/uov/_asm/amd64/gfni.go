@@ -38,8 +38,9 @@ const (
 	qwordBits   = 64 // the bits of a qword
 )
 
-// gfniFields returns the gfni kernels of both fields.
-func gfniFields() []field {
+// gfniFields returns the gfni kernels of both fields, which are named fn16 and
+// fn256 and work on the registers of vec.
+func gfniFields(vec vector, fn16, fn256 string) []field {
 	shapes := [maxVec]shape{
 		{rows: 4, parts: 2}, {rows: 4, parts: 2}, {rows: 3, parts: 2},
 		{rows: 1, parts: 2}, {rows: 1, parts: 2}, {rows: 1, parts: 1},
@@ -47,12 +48,12 @@ func gfniFields() []field {
 
 	return []field{
 		{
-			fn: "mulAddGFNI16Cols", mult: matrixLen, sums: 1, shapes: shapes,
-			newArith: func() arith { return gfni16{gfniVector{}} },
+			fn: fn16, mult: matrixLen, sums: 1, vec: vec, shapes: shapes,
+			newArith: func() arith { return gfni16{gfniVector{vec}} },
 		},
 		{
-			fn: "mulAddGFNI256Cols", mult: 1, sums: 1, shapes: shapes,
-			newArith: func() arith { return gfni256{gfniVector{}} },
+			fn: fn256, mult: 1, sums: 1, vec: vec, shapes: shapes,
+			newArith: func() arith { return gfni256{gfniVector{vec}} },
 		},
 	}
 }
@@ -60,7 +61,7 @@ func gfniFields() []field {
 // genGFNI emits the kernels of both fields: the multiply-add of each, and the
 // prepare of GF(16). The prepare of GF(256) copies the elements, in Go.
 func genGFNI() {
-	for _, f := range gfniFields() {
+	for _, f := range gfniFields(ymm, "mulAddGFNI16Cols", "mulAddGFNI256Cols") {
 		genField(f)
 	}
 
@@ -69,12 +70,12 @@ func genGFNI() {
 
 // gfniVector is what the arithmetics of both fields share: a vector of B is
 // one register, and so is a sum, which needs no reduction.
-type gfniVector struct{}
+type gfniVector struct{ vector }
 
-func (gfniVector) load(m Mem) []VecVirtual {
-	v := YMM()
+func (g gfniVector) load(m Mem) []VecVirtual {
+	v := g.reg()
 
-	VMOVDQU(m, v)
+	g.move(m, v)
 
 	return []VecVirtual{v}
 }
@@ -85,30 +86,30 @@ func (gfniVector) reduce([]VecVirtual) {}
 type gfni256 struct{ gfniVector }
 
 // loadMultiplier broadcasts the element at m to every byte of a register.
-func (gfni256) loadMultiplier(m Mem) []VecVirtual {
-	mult := YMM()
+func (g gfni256) loadMultiplier(m Mem) []VecVirtual {
+	mult := g.reg()
 
 	VPBROADCASTB(m, mult)
 
 	return []VecVirtual{mult}
 }
 
-func (gfni256) mulAdd(sum, mult, v []VecVirtual, scratch VecVirtual) {
+func (g gfni256) mulAdd(sum, mult, v []VecVirtual, scratch VecVirtual) {
 	product := scratch
 	if product == nil {
 		product = v[0]
 	}
 
 	VGF2P8MULB(mult[0], v[0], product)
-	VPXOR(product, sum[0], sum[0])
+	g.xor(product, sum[0], sum[0])
 }
 
 // gfni16 multiplies with VGF2P8AFFINEQB.
 type gfni16 struct{ gfniVector }
 
 // loadMultiplier broadcasts the matrix at m to every qword of a register.
-func (gfni16) loadMultiplier(m Mem) []VecVirtual {
-	mult := YMM()
+func (g gfni16) loadMultiplier(m Mem) []VecVirtual {
+	mult := g.reg()
 
 	VPBROADCASTQ(m, mult)
 
@@ -119,14 +120,14 @@ func (gfni16) loadMultiplier(m Mem) []VecVirtual {
 // the data as its first source and the matrix, the one that may come from
 // memory, as its second. Go lists the operands in reverse, so the matrix comes
 // first.
-func (gfni16) mulAdd(sum, mult, v []VecVirtual, scratch VecVirtual) {
+func (g gfni16) mulAdd(sum, mult, v []VecVirtual, scratch VecVirtual) {
 	product := scratch
 	if product == nil {
 		product = v[0]
 	}
 
 	VGF2P8AFFINEQB(imm(0), mult[0], v[0], product)
-	VPXOR(product, sum[0], sum[0])
+	g.xor(product, sum[0], sum[0])
 }
 
 // matrices16 returns the tables of the matrices of GF(16): byte j of the matrix
