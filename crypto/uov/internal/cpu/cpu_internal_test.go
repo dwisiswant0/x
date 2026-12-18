@@ -21,6 +21,20 @@ func TestAVX2(t *testing.T) {
 	}
 }
 
+func TestGFNI(t *testing.T) {
+	t.Parallel()
+
+	set := GFNI()
+
+	if got, want := set.ISAs(), []string{"AVX", "AVX2", "GFNI"}; !slices.Equal(got, want) {
+		t.Errorf("GFNI().ISAs() = %v, want %v", got, want)
+	}
+
+	if got, want := set.Usable(), xcpu.X86.HasAVX2 && hasGFNI; got != want {
+		t.Errorf("GFNI().Usable() = %t, want %t", got, want)
+	}
+}
+
 // TestISAsCopy checks that ISAs returns a new slice on every call, and sorts
 // and de-duplicates the names.
 func TestISAsCopy(t *testing.T) {

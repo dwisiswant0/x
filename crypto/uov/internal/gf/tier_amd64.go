@@ -8,5 +8,6 @@ import "go.dw1.io/x/crypto/uov/internal/cpu" //nolint:depguard // depguard has n
 //
 //nolint:gochecknoglobals // the tier table is read-only after init
 var archTiers = []*Tier{
+	{Name: "gfni", GF16: gfniGF16, GF256: gfniGF256, usable: cpu.GFNI().Usable},
 	{Name: "avx2", GF16: avx2GF16, GF256: avx2GF256, usable: cpu.AVX2().Usable},
 }

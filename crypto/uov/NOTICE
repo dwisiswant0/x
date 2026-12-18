@@ -31,3 +31,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+internal/cpu/cpuid_amd64.s holds the cpuid function of cpu/cpu_gc_x86.s in
+golang.org/x/sys v0.51.0. That code is licensed under the BSD 3-Clause License,
+which is in internal/cpu/LICENSE, and internal/cpu/PATENTS holds the Go
+project's additional patent grant for it.
