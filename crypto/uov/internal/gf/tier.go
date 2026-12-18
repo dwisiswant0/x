@@ -30,13 +30,11 @@ func (t *Tier) Field(bits int) *Field {
 	return t.GF256
 }
 
+// generic runs everywhere. archTiers, in the tier file of each GOARCH, lists
+// the accelerated tiers of the build, fastest first.
+//
 //nolint:gochecknoglobals // the tier table is read-only after init
-var (
-	generic = &Tier{Name: "generic", GF16: Generic16, GF256: Generic256, usable: nil}
-
-	// archTiers are the accelerated tiers of this GOARCH, fastest first.
-	archTiers []*Tier
-)
+var generic = &Tier{Name: "generic", GF16: Generic16, GF256: Generic256, usable: nil}
 
 // Tiers returns every tier of this build, fastest first, whether or not this
 // CPU runs it. The last one is generic, which runs everywhere.
