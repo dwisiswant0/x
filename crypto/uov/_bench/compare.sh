@@ -14,9 +14,9 @@
 #	             comparison isn't like for like.
 #	-count       How many times to repeat each Rust and Go run, for benchstat.
 #	             The default is 10.
-#	-keygen      Iterations of key generation per run. The default is 5.
+#	-keygen      Iterations of key generation per run. The default is 200.
 #	-iterations  Iterations of the other operations per run. The default is
-#	             200.
+#	             2000.
 #	-out         The output directory. The default is a new temporary
 #	             directory.
 #
@@ -25,6 +25,12 @@
 # -test.cpu 1) and the same operations: key generation from a seed of zeros,
 # signing and verifying a 256-byte message of zeros, and loading a compressed
 # public key. _bench/rust holds the Rust side, which prints Go benchmark lines.
+#
+# Go runs each operation of each set in its own process. The garbage that the
+# setup of a benchmark leaves changes how many of the timed loop's allocations
+# fault on fresh pages: Verify of UOV-V measured up to 16% slower after Sign in
+# the same process than alone. Short runs also time the growth of the heap, so
+# the defaults run long enough to reach a steady state.
 #
 # Output files in DIR:
 #
@@ -46,8 +52,8 @@ BENCHSTAT=golang.org/x/perf/cmd/benchstat@v0.0.0-20261209194708-331cfee220ce
 
 tier=
 count=10
-keygen=5
-iterations=200
+keygen=200
+iterations=2000
 out=
 
 die() {
@@ -146,20 +152,20 @@ run_rust() {
 	cat "$tmp" >>"$out/rust.bench"
 }
 
-# run_go runs the Go benchmarks that the regular expression bench selects,
-# iters times each, and expects want result lines. A tier that this CPU can't
-# run makes the benchmark skip, and the line count catches that.
+# run_go runs the Go benchmark that the regular expression bench selects,
+# iters times, and expects one result line. A tier that this CPU can't run
+# makes the benchmark skip, and the line count catches that.
 run_go() {
-	local bench=$1 iters=$2 want=$3 tmp=$out/raw/go.run
+	local bench=$1 iters=$2 tmp=$out/raw/go.run
 
 	UOV_IMPLEMENTATION=$tier "$gobin" -test.run '^$' -test.bench "$bench" \
 		-test.cpu 1 -test.benchtime "${iters}x" >"$tmp" || {
 		cat "$tmp" >&2
 		die "the Go benchmark failed"
 	}
-	[[ $(grep -c '^Benchmark' "$tmp") -eq $want ]] || {
+	[[ $(grep -c '^Benchmark' "$tmp") -eq 1 ]] || {
 		cat "$tmp" >&2
-		die "the Go benchmark didn't report $want results"
+		die "the Go benchmark didn't report one result"
 	}
 
 	cat "$tmp" >>"$out/raw/go.txt"
@@ -169,9 +175,12 @@ run_go() {
 for ((i = 1; i <= count; i++)); do
 	echo "run $i of $count" >&2
 	run_rust
-	run_go "^BenchmarkKeyGen\$/^$tier\$/" "$keygen" 4
-	run_go "^Benchmark(Sign|Verify)\$/^$tier\$/" "$iterations" 8
-	run_go '^BenchmarkNewPublicKeyCompressed$' "$iterations" 4
+	for set in UOV-Is UOV-Ip UOV-III UOV-V; do
+		run_go "^BenchmarkKeyGen\$/^$tier\$/^$set\$" "$keygen"
+		run_go "^BenchmarkSign\$/^$tier\$/^$set\$" "$iterations"
+		run_go "^BenchmarkVerify\$/^$tier\$/^$set\$" "$iterations"
+		run_go "^BenchmarkNewPublicKeyCompressed\$/^$set\$" "$iterations"
+	done
 done
 
 (cd "$out" && go run "$BENCHSTAT" Rust=rust.bench Go=go.bench) | tee "$out/benchstat.txt"
