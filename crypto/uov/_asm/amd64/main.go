@@ -46,7 +46,7 @@ type unit struct {
 //
 //nolint:gochecknoglobals // a read-only registry, as the tier tables are
 var units = map[string]unit{
-	"gf": {pkg: "gf", path: "internal/gf/avx2_amd64.s", isas: cpu.AVX2().ISAs(), gen: genGF},
+	"gf": {pkg: "gf", path: "internal/gf/avx2_amd64.s", isas: cpu.AVX2().ISAs(), gen: genAVX2},
 }
 
 func main() {
