@@ -16,8 +16,8 @@ permissions:
   contents: read
 
 # tests.yaml runs the module on three operating systems, with the default
-# build. These jobs cover what it doesn't: the purego build, the race
-# detector, the big-endian target, vet for every architecture and the
+# build and with the race detector. These jobs cover what it doesn't: the
+# purego build, the big-endian target, vet for every architecture and the
 # constant-time check.
 jobs:
   test-purego:
@@ -32,19 +32,6 @@ jobs:
           go-version-file: crypto/uov/go.mod
           cache: false
       - run: go test -short -tags purego ./...
-
-  test-race:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: crypto/uov
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: crypto/uov/go.mod
-          cache: false
-      - run: go test -short -race ./...
 
   # s390x is big-endian, so this job runs the known-answer tests on the byte
   # order that the other jobs never see. The test binary is built on the host

@@ -20,7 +20,7 @@ func verify(tier *gf.Tier, pub *PublicKey, msg, sig []byte, newXOF func() hash.X
 
 	f := p.field(tier)
 	v, n, mb := p.v(), p.n, p.mb()
-	w, salt := sig[:n*p.bits/8], sig[n*p.bits/8:]
+	w, salt := sig[:p.packedLen(n)], sig[p.packedLen(n):]
 
 	elemsLen, preparedLen := f.Sizes(len(w))
 	buf := make([]byte, elemsLen+preparedLen+n*mb+2*mb)
@@ -49,9 +49,9 @@ func verify(tier *gf.Tier, pub *PublicKey, msg, sig []byte, newXOF func() hash.X
 	x.MulAdd(0, n, px, y, mb)
 
 	h := newXOF()
-	_, _ = h.Write(msg)
-	_, _ = h.Write(salt)
-	_, _ = h.Read(digest)
+	if absorb(h, msg, salt) != nil || squeeze(h, digest) != nil {
+		return false
+	}
 
 	return subtle.ConstantTimeCompare(y, digest) == 1
 }

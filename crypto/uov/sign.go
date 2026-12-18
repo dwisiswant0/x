@@ -19,11 +19,11 @@ const (
 // sign writes the signature of msg under k, with the given salt, to sig, as
 // rust-uov's sign_with_xof does. For each vinegar, it solves L·x = y - vᵀ·P1·v
 // for the oil variables x, where L = vᵀ·S, v is the vinegar and y the target.
-// The signature is (v + O·x)‖x‖salt. sign reports false if none of the
-// vinegars gives an invertible L.
+// The signature is (v + O·x)‖x‖salt. sign fails if the XOF does, or if none of
+// the vinegars gives an invertible L.
 //
 //nolint:varnamelen // the names are the specification's, as the top of keygen.go says
-func sign(tier *gf.Tier, priv *PrivateKey, msg []byte, salt *[saltSize]byte, newXOF func() hash.XOF, sig []byte) bool {
+func sign(tier *gf.Tier, priv *PrivateKey, msg []byte, salt *[saltSize]byte, newXOF func() hash.XOF, sig []byte) error {
 	p := priv.params
 	f := p.field(tier)
 	v, o, mb, vb := p.v(), p.m, p.mb(), p.vb()
@@ -31,13 +31,21 @@ func sign(tier *gf.Tier, priv *PrivateKey, msg []byte, salt *[saltSize]byte, new
 	w := newSignWork(f, p)
 	defer w.wipe()
 
-	vh := newVinegarHash(newXOF(), msg, salt[:], priv.seed[:], w.y)
+	vh, err := newVinegarHash(newXOF(), msg, salt[:], priv.seed[:], w.y)
 	defer vh.wipe()
+
+	if err != nil {
+		return err
+	}
 
 	l, rhs := w.l[:o*mb], w.l[o*mb:]
 
 	for ctr := range maxAttempts {
-		vh.vinegar(byte(ctr), w.vinegar)
+		err := vh.vinegar(byte(ctr), w.vinegar)
+		if err != nil {
+			return err
+		}
+
 		vinegar := f.NewMultipliers(w.vinegarPrepared, w.vinegarElems, w.vinegar)
 
 		// L = vᵀ·S, sRows rows of S at a time.
@@ -68,10 +76,10 @@ func sign(tier *gf.Tier, priv *PrivateKey, msg []byte, salt *[saltSize]byte, new
 		copy(sig[vb:], w.x)
 		copy(sig[vb+mb:], salt[:])
 
-		return true
+		return nil
 	}
 
-	return false
+	return errSigningFailed
 }
 
 // addRowProduct adds to out the product of x by the first count entries of
@@ -151,62 +159,80 @@ type vinegarHash struct {
 }
 
 // newVinegarHash hashes msg‖salt with xof into y, the target, and returns the
-// hash of the vinegars.
+// hash of the vinegars. It returns the hash even with an error, for the caller
+// to wipe.
 //
 //nolint:varnamelen // y, as the specification says
-func newVinegarHash(xof hash.XOF, msg, salt, seed, y []byte) *vinegarHash {
-	_, _ = xof.Write(msg)
-	_, _ = xof.Write(salt)
+func newVinegarHash(xof hash.XOF, msg, salt, seed, y []byte) (*vinegarHash, error) {
+	vh := &vinegarHash{h: xof, msg: msg, salt: salt, seed: seed, saved: nil, ctr: [1]byte{}}
 
-	var saved []byte
-
-	if saver, ok := xof.(xofState); ok {
-		saved = saveAfter(xof, saver, y, seed)
-	} else {
-		_, _ = xof.Read(y)
+	err := absorb(xof, msg, salt)
+	if err != nil {
+		return vh, err
 	}
 
-	return &vinegarHash{h: xof, msg: msg, salt: salt, seed: seed, saved: saved, ctr: [1]byte{}}
+	return vh, vh.readTarget(y)
 }
 
-// saveAfter reads y from xof, which has absorbed msg‖salt, then returns the
-// state of xof after msg‖salt‖seed, or nil if saver, which is xof, fails to
-// save or restore it.
-func saveAfter(xof hash.XOF, saver xofState, y, seed []byte) []byte {
-	state, err := saver.AppendBinary(nil)
-
-	_, _ = xof.Read(y)
-
-	if err != nil || saver.UnmarshalBinary(state) != nil {
-		clear(state)
-
-		return nil
+// readTarget reads y from h, which has absorbed msg‖salt. If h can save its
+// state, readTarget saves the state after msg‖salt‖seed for the vinegars to
+// restore.
+func (vh *vinegarHash) readTarget(y []byte) error { //nolint:varnamelen // y, as the specification says
+	saver, ok := vh.h.(xofState)
+	if !ok {
+		return squeeze(vh.h, y)
 	}
 
-	_, _ = xof.Write(seed)
+	state, saveErr := saver.AppendBinary(nil)
 
-	saved, err := saver.AppendBinary(state[:0])
+	err := squeeze(vh.h, y)
+	if err != nil || saveErr != nil || saver.UnmarshalBinary(state) != nil {
+		clear(state)
+
+		return err
+	}
+
+	err = absorb(vh.h, vh.seed)
 	if err != nil {
 		clear(state)
 
-		return nil
+		return err
 	}
 
-	return saved
+	// The saved state is as secret as the seed. On an error, it may be
+	// partly written, and each vinegar hashes msg‖salt‖seed again instead.
+	saved, err := saver.AppendBinary(state[:0])
+	if err != nil {
+		clear(state)
+		clear(saved)
+
+		saved = nil
+	}
+
+	vh.saved = saved
+
+	return nil
 }
 
 // vinegar writes the vinegar of attempt ctr to out.
-func (vh *vinegarHash) vinegar(ctr byte, out []byte) {
+func (vh *vinegarHash) vinegar(ctr byte, out []byte) error {
 	if !vh.restore() {
 		vh.h.Reset()
-		_, _ = vh.h.Write(vh.msg)
-		_, _ = vh.h.Write(vh.salt)
-		_, _ = vh.h.Write(vh.seed)
+
+		err := absorb(vh.h, vh.msg, vh.salt, vh.seed)
+		if err != nil {
+			return err
+		}
 	}
 
 	vh.ctr[0] = ctr
-	_, _ = vh.h.Write(vh.ctr[:])
-	_, _ = vh.h.Read(out)
+
+	err := absorb(vh.h, vh.ctr[:])
+	if err != nil {
+		return err
+	}
+
+	return squeeze(vh.h, out)
 }
 
 // restore restores the saved state of h, and reports whether it could.

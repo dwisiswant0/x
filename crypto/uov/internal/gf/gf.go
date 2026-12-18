@@ -80,9 +80,6 @@ func (f *Field) NewMultipliers(prepared, elems, packed []byte) Multipliers {
 	return Multipliers{f: f, bytes: prepared}
 }
 
-// Wipe clears the multipliers.
-func (m Multipliers) Wipe() { clear(m.bytes) }
-
 // MulAdd computes C += A·B, where A[r][k] is element first + r*stride + k.
 // The rows of B and C hold rowLen bytes, at least 32.
 func (m Multipliers) MulAdd(first, stride int, b, c []byte, rowLen int) {

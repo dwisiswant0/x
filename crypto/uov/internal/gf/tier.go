@@ -9,7 +9,8 @@ import (
 // fields for one kind of CPU. Every tier gives the same results, byte for
 // byte.
 type Tier struct {
-	// Name identifies the tier, as rust-uov names its backends.
+	// Name identifies the tier: "generic", or the instruction set that it
+	// needs, such as "avx2".
 	Name string
 
 	// GF16 and GF256 are the tier's kernels for each field.

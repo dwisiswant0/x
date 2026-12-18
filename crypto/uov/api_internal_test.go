@@ -7,6 +7,7 @@ import (
 	"errors"
 	"hash"
 	"io"
+	"sync"
 	"testing"
 )
 
@@ -140,6 +141,7 @@ func TestEqual(t *testing.T) {
 		{"keys of different seeds", k.Equal(other) || k.pub.Equal(other.pub)},
 		{"keys of different sets", k.Equal(ip) || k.pub.Equal(ip.pub)},
 		{"a private and a public key", k.Equal(k.pub) || k.pub.Equal(k)},
+		{"a key and a typed nil", k.Equal((*PrivateKey)(nil)) || k.pub.Equal((*PublicKey)(nil))},
 	} {
 		if c.got {
 			t.Errorf("Equal reports %s equal", c.name)
@@ -185,6 +187,19 @@ func TestKeyErrors(t *testing.T) {
 	if !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("GenerateKey with a short reader: err = %v, want %v", err, io.ErrUnexpectedEOF)
 	}
+
+	// Only the four sets work. A copy of one is not that set.
+	for _, bad := range []*Params{nil, new(Params), new(*IS())} {
+		_, err1 := GenerateKey(bad, nil)
+		_, err2 := NewKeyFromSeed(bad, make([]byte, SeedSize))
+		_, err3 := NewPublicKey(bad, make([]byte, p.PublicKeySize()))
+
+		for _, err := range []error{err1, err2, err3} {
+			if !errors.Is(err, errParams) {
+				t.Errorf("a constructor with params %p: err = %v, want %v", bad, err, errParams)
+			}
+		}
+	}
 }
 
 //nolint:varnamelen // test code uses short names and literals
@@ -201,6 +216,11 @@ func TestSignErrors(t *testing.T) {
 	_, err = k.Sign(nil, nil, crypto.SHA512)
 	if !errors.Is(err, errSignerOpts) {
 		t.Errorf("Sign with crypto.SHA512: err = %v, want %v", err, errSignerOpts)
+	}
+
+	_, err = new(PrivateKey).Sign(nil, nil, nil)
+	if !errors.Is(err, errZeroPrivateKey) {
+		t.Errorf("Sign with a zero key: err = %v, want %v", err, errZeroPrivateKey)
 	}
 
 	for _, opts := range []crypto.SignerOpts{nil, crypto.Hash(0), (*Options)(nil), &Options{NewXOF: nil}} {
@@ -228,8 +248,8 @@ func TestVerifyErrors(t *testing.T) {
 		}
 	}
 
-	if Verify(nil, nil, sig) || Verify(testKey(t, IP(), 7).pub, nil, sig) {
-		t.Error("Verify accepted a nil key or a key of another set")
+	if Verify(nil, nil, sig) || Verify(new(PublicKey), nil, sig) || Verify(testKey(t, IP(), 7).pub, nil, sig) {
+		t.Error("Verify accepted a nil key, a zero key or a key of another set")
 	}
 
 	err = VerifyWithOptions(k.pub, []byte{1}, sig, nil)
@@ -264,6 +284,31 @@ func TestGenerateKey(t *testing.T) {
 	if !k3.Equal(testKey(t, IS(), 7)) {
 		t.Error("GenerateKey doesn't derive the key from the seed it reads")
 	}
+}
+
+// TestConcurrentSign signs with one key from several goroutines, which the
+// race detector checks, as PrivateKey says that it is safe for concurrent use.
+//
+//nolint:varnamelen // test code uses short names and literals
+func TestConcurrentSign(t *testing.T) {
+	t.Parallel()
+
+	k := testKey(t, IS(), 7)
+
+	var wg sync.WaitGroup
+
+	for i := range byte(8) {
+		wg.Go(func() {
+			msg := []byte{i}
+
+			sig, err := k.Sign(nil, msg, nil)
+			if err != nil || !Verify(k.PublicKey(), msg, sig) {
+				t.Errorf("goroutine %d: the signature doesn't verify (err %v)", i, err)
+			}
+		})
+	}
+
+	wg.Wait()
 }
 
 func TestSalt(t *testing.T) {

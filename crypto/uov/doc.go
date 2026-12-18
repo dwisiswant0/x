@@ -24,7 +24,7 @@
 // same 32-byte seed. [PrivateKey.Seed] returns that seed, which is all there is
 // to store: [PrivateKey.Bytes] returns the expanded key, which begins with it.
 //
-// Public keys are large: 66 KB to 447 KB compressed, 321 KB to 3.2 MB
+// Public keys are large: 47 KB to 447 KB compressed, 321 KB to 3.2 MB
 // expanded. [PrivateKey.CompressedPublicKey] returns the compressed form, and
 // [NewPublicKey] loads either form. Loading a compressed key expands it with
 // AES-128, so load a key once and keep it.
@@ -35,8 +35,8 @@
 // it, so pass the message to Sign and no hash in its opts. Sign reads a
 // 16-byte salt from its [io.Reader], so the same message signed twice gives
 // two different signatures, and both verify. The salt needs to be unique, not
-// secret: a reader that repeats itself only makes Sign repeat a signature, and
-// can't leak the key.
+// secret: a reader that repeats itself only makes Sign repeat its signature of
+// the same message, and can't leak the key.
 //
 // [Options.NewXOF] replaces SHAKE256 in signing and verifying, which is faster
 // for long messages with a faster XOF. Such signatures verify only with the
@@ -46,8 +46,8 @@
 //
 // This package follows rust-uov where it differs from pqov. Sign gives up
 // after 255 vinegar attempts, where pqov makes 256. Its Gaussian elimination
-// looks for a pivot among the next 64 bits of a column, where pqov searches the
-// whole column, so about once in 2^64 pivots it moves on to the next vinegar
-// where pqov would have found a pivot. Signatures differ from pqov's only in
+// looks for a pivot among the 64 bits of candidates from the diagonal on, where
+// pqov searches all of them, so about once in 2^64 pivots it moves on to the
+// next vinegar where pqov would have found a pivot. Signatures differ from pqov's only in
 // those cases, and they verify the same way.
 package uov

@@ -33,18 +33,18 @@ var (
 	paramsV   = &Params{name: "UOV-V", ov: "OV(256,259,96)", bits: 8, n: 259, m: 96}
 )
 
-// IS returns the uov-Is parameter set: NIST level 1, over GF(16), with the
+// IS returns the UOV-Is parameter set: NIST level 1, over GF(16), with the
 // smallest signatures. Use it if you're not sure which set you need.
 func IS() *Params { return paramsIS }
 
-// IP returns the uov-Ip parameter set: NIST level 1, over GF(256). It is
+// IP returns the UOV-Ip parameter set: NIST level 1, over GF(256). It is
 // faster than [IS], with a smaller public key and larger signatures.
 func IP() *Params { return paramsIP }
 
-// III returns the uov-III parameter set: NIST level 3, over GF(256).
+// III returns the UOV-III parameter set: NIST level 3, over GF(256).
 func III() *Params { return paramsIII }
 
-// V returns the uov-V parameter set: NIST level 5, over GF(256).
+// V returns the UOV-V parameter set: NIST level 5, over GF(256).
 func V() *Params { return paramsV }
 
 // String returns the name of the set, such as "UOV-Is". It is for display
@@ -65,6 +65,18 @@ func (p *Params) PrivateKeySize() int { return SeedSize + p.oLen() + p.p12Len() 
 
 // SignatureSize returns the size in bytes of a signature.
 func (p *Params) SignatureSize() int { return p.packedLen(p.n) + saltSize }
+
+// known reports whether p is one of the four sets. Params is exported, so a
+// caller can make a zero one, or copy a set, and neither is a set that this
+// package knows.
+func (p *Params) known() bool {
+	switch p {
+	case paramsIS, paramsIP, paramsIII, paramsV:
+		return true
+	default:
+		return false
+	}
+}
 
 // v returns the number of vinegar variables.
 func (p *Params) v() int { return p.n - p.m }

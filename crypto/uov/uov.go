@@ -6,6 +6,7 @@ import (
 	"crypto/sha3"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"hash"
 	"io"
 	"slices"
@@ -14,11 +15,14 @@ import (
 )
 
 var (
-	errSeedSize      = errors.New("uov: invalid seed size")
-	errPubSize       = errors.New("uov: invalid public key size")
-	errSignerOpts    = errors.New("uov: opts must not name a hash function")
-	errSigningFailed = errors.New("uov: no invertible system after 255 vinegars; the key is probably corrupted")
-	errSignature     = errors.New("uov: invalid signature")
+	errParams         = errors.New("uov: invalid parameters")
+	errSeedSize       = errors.New("uov: invalid seed size")
+	errPubSize        = errors.New("uov: invalid public key size")
+	errZeroPrivateKey = errors.New("uov: zero private key")
+	errPublicKey      = errors.New("uov: nil or zero public key")
+	errSignerOpts     = errors.New("uov: opts must not name a hash function")
+	errSigningFailed  = errors.New("uov: no vinegar gave an invertible system, which takes a broken XOF")
+	errSignature      = errors.New("uov: invalid signature")
 )
 
 // PrivateKey is a UOV private key. It is immutable and safe for concurrent use.
@@ -40,6 +44,10 @@ var _ crypto.Signer = (*PrivateKey)(nil)
 // as strong as rand, so pass nil unless you need a repeatable key, as a test
 // does.
 func GenerateKey(params *Params, rand io.Reader) (*PrivateKey, error) {
+	if !params.known() {
+		return nil, errParams
+	}
+
 	var seed [SeedSize]byte
 
 	defer clear(seed[:])
@@ -57,6 +65,10 @@ func GenerateKey(params *Params, rand io.Reader) (*PrivateKey, error) {
 // generation do. The same seed always gives the same key. The seed is a
 // secret: it can recompute the key.
 func NewKeyFromSeed(params *Params, seed []byte) (*PrivateKey, error) {
+	if !params.known() {
+		return nil, errParams
+	}
+
 	if len(seed) != SeedSize {
 		return nil, errSeedSize
 	}
@@ -67,8 +79,12 @@ func NewKeyFromSeed(params *Params, seed []byte) (*PrivateKey, error) {
 // Params returns the parameter set of the key.
 func (k *PrivateKey) Params() *Params { return k.params }
 
-// Public returns the public key of k, as a *[PublicKey].
+// Public returns the public key of k, as a *[PublicKey]. It implements
+// [crypto.Signer].
 func (k *PrivateKey) Public() crypto.PublicKey { return k.pub }
+
+// PublicKey returns the public key of k.
+func (k *PrivateKey) PublicKey() *PublicKey { return k.pub }
 
 // Seed returns the seed that derives k, which is all that needs to be stored:
 // [NewKeyFromSeed] derives the same key from it. It is the private key of
@@ -101,7 +117,7 @@ func (k *PrivateKey) CompressedPublicKey() []byte {
 func (k *PrivateKey) Equal(x crypto.PrivateKey) bool {
 	xx, ok := x.(*PrivateKey)
 
-	return ok && k.params == xx.params && subtle.ConstantTimeCompare(k.seed[:], xx.seed[:]) == 1
+	return ok && xx != nil && k.params == xx.params && subtle.ConstantTimeCompare(k.seed[:], xx.seed[:]) == 1
 }
 
 // Sign signs message, which it reads whole, as UOV signs the message itself,
@@ -110,13 +126,17 @@ func (k *PrivateKey) Equal(x crypto.PrivateKey) bool {
 // [crypto.SignerOpts] whose HashFunc returns 0; an [*Options] can replace
 // SHAKE256.
 //
-// The salt needs to be unique, not secret. A reader that repeats a salt makes
-// Sign repeat a signature, and can't leak the key.
+// The salt needs to be unique, not secret. A reader that repeats a salt only
+// makes Sign repeat its signature of the same message, and can't leak the key.
 func (k *PrivateKey) Sign(rand io.Reader, message []byte, opts crypto.SignerOpts) ([]byte, error) {
 	return k.sign(gf.Default(), rand, message, opts)
 }
 
 func (k *PrivateKey) sign(tier *gf.Tier, rand io.Reader, message []byte, opts crypto.SignerOpts) ([]byte, error) {
+	if k.params == nil {
+		return nil, errZeroPrivateKey
+	}
+
 	if opts != nil && opts.HashFunc() != 0 {
 		return nil, errSignerOpts
 	}
@@ -131,8 +151,9 @@ func (k *PrivateKey) sign(tier *gf.Tier, rand io.Reader, message []byte, opts cr
 	o, _ := opts.(*Options)
 	sig := make([]byte, k.params.SignatureSize())
 
-	if !sign(tier, k, message, &salt, o.newXOF(), sig) {
-		return nil, errSigningFailed
+	err = sign(tier, k, message, &salt, o.newXOF(), sig)
+	if err != nil {
+		return nil, err
 	}
 
 	return sig, nil
@@ -163,6 +184,10 @@ type PublicKey struct {
 // a compressed key, with AES-128. It checks only the size, as rust-uov and
 // pqov do, so get the key from a source you trust.
 func NewPublicKey(params *Params, key []byte) (*PublicKey, error) {
+	if !params.known() {
+		return nil, errParams
+	}
+
 	switch len(key) {
 	case params.PublicKeySize():
 		return &PublicKey{params: params, pk: slices.Clone(key)}, nil
@@ -188,7 +213,7 @@ func (k *PublicKey) Bytes() []byte { return slices.Clone(k.pk) }
 func (k *PublicKey) Equal(x crypto.PublicKey) bool {
 	xx, ok := x.(*PublicKey)
 
-	return ok && k.params == xx.params && subtle.ConstantTimeCompare(k.pk, xx.pk) == 1
+	return ok && xx != nil && k.params == xx.params && subtle.ConstantTimeCompare(k.pk, xx.pk) == 1
 }
 
 // Options can replace SHAKE256 in signing and verifying. Pass an *Options to
@@ -207,6 +232,9 @@ type Options struct {
 	// implements [encoding.BinaryAppender] and [encoding.BinaryUnmarshaler],
 	// Sign hashes the message once; otherwise it hashes it again for each
 	// vinegar it tries.
+	//
+	// The XOF's output must not run out: Sign and VerifyWithOptions fail if
+	// Read stops early, as [hash.XOF] allows, or if Write fails.
 	NewXOF func() hash.XOF
 }
 
@@ -227,6 +255,31 @@ func (o *Options) newXOF() func() hash.XOF {
 
 func newSHAKE256() hash.XOF { return sha3.NewSHAKE256() }
 
+// absorb writes each part to h. Unlike hash.Hash, hash.XOF doesn't promise
+// that Write never fails.
+func absorb(h hash.XOF, parts ...[]byte) error {
+	for _, part := range parts {
+		_, err := h.Write(part)
+		if err != nil {
+			return fmt.Errorf("uov: the XOF failed to absorb its input: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// squeeze fills out from h. hash.XOF lets Read stop early, with io.EOF, and
+// Sign must not go on then: the vinegar would keep a tail of zeros, and the
+// same bytes of the signature would be O·x, which leaks O.
+func squeeze(h hash.XOF, out []byte) error {
+	_, err := io.ReadFull(h, out)
+	if err != nil {
+		return fmt.Errorf("uov: the XOF gave too little output: %w", err)
+	}
+
+	return nil
+}
+
 // Verify reports whether sig is a valid signature of message under pub.
 func Verify(pub *PublicKey, message, sig []byte) bool {
 	return VerifyWithOptions(pub, message, sig, nil) == nil
@@ -240,7 +293,11 @@ func VerifyWithOptions(pub *PublicKey, message, sig []byte, opts *Options) error
 }
 
 func verifyWith(tier *gf.Tier, pub *PublicKey, message, sig []byte, opts *Options) error {
-	if pub == nil || !verify(tier, pub, message, sig, opts.newXOF()) {
+	if pub == nil || pub.params == nil {
+		return errPublicKey
+	}
+
+	if !verify(tier, pub, message, sig, opts.newXOF()) {
 		return errSignature
 	}
 
