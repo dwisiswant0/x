@@ -116,8 +116,14 @@ func TestMultiply(t *testing.T) {
 func TestInverseTables(t *testing.T) {
 	t.Parallel()
 
-	for bits, table := range map[uint]*[inverseWords]uint64{bits16: inverses16, bits256: inverses256} {
-		var inverses [inverseWords * wordLen]byte
+	for bits, table := range map[uint][]uint64{bits16: inverses16, bits256: inverses256} {
+		if len(table) != 1<<bits/wordLen {
+			t.Errorf("GF(2^%d): %d words, want %d", bits, len(table), 1<<bits/wordLen)
+
+			continue
+		}
+
+		inverses := make([]byte, len(table)*wordLen)
 		for i, w := range table {
 			binary.LittleEndian.PutUint64(inverses[i*wordLen:], w)
 		}

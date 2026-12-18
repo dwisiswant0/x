@@ -3,11 +3,6 @@ package gf
 import "crypto/subtle"
 
 const (
-	// inverseWords is the number of words in an inverse table: 32 words of 8
-	// GF(256) elements. A GF(16) table uses its first 2 words, and its other
-	// words never match a GF(16) pivot.
-	inverseWords = 1 << bits256 / wordLen
-
 	lanes    = 0x0706_0504_0302_0100 // byte i holds i
 	laneStep = 0x0808_0808_0808_0808 // 8 in every byte, from one word of lanes to the next
 	ones     = 0x0101_0101_0101_0101 // 1 in every byte
@@ -21,10 +16,10 @@ var (
 
 // inverseTable returns a^(q-2), the inverse of a or 0 for a = 0, for every
 // element a, one per byte: word j holds the inverses of 8j to 8j+7.
-func inverseTable(bits uint) *[inverseWords]uint64 {
-	var table [inverseWords]uint64
+func inverseTable(bits uint) []uint64 {
+	table := make([]uint64, 1<<bits/wordLen)
 
-	for word := range uint64(1 << bits / wordLen) {
+	for word := range uint64(len(table)) {
 		square := lanes + word*laneStep
 		inverse := uint64(ones)
 
@@ -36,7 +31,7 @@ func inverseTable(bits uint) *[inverseWords]uint64 {
 		table[word] = inverse
 	}
 
-	return &table
+	return table
 }
 
 // Solver solves the linear systems of signing by Gauss–Jordan elimination,
@@ -44,7 +39,7 @@ func inverseTable(bits uint) *[inverseWords]uint64 {
 // systems make secret: call Wipe when done.
 type Solver struct {
 	f                 *Field
-	inverses          *[inverseWords]uint64
+	inverses          []uint64
 	unknowns, rowLen  int
 	picks             []uint64
 	buf               []byte // holds the slices below
@@ -183,21 +178,23 @@ func (s *Solver) eliminate(l []byte, col int, solvable *uint64) {
 // inverse in the elements of the diagonal and of the picked column. It clears
 // the top bit of solvable if there's no pivot.
 //
-//uov:public bits
+//uov:public bits, table
 //uov:ct
-func pivot(window uint64, candidates, bits uint, table *[inverseWords]uint64, solvable *uint64) (uint64, uint64) {
+func pivot(window uint64, candidates, bits uint, table []uint64, solvable *uint64) (uint64, uint64) {
 	window &= ^uint64(0) >> (wordBits - candidates*bits)
 	nonzeros := nonzero(window, bits)
 	first := (nonzeros & -nonzeros) >> (bits - 1)
 	*solvable &= first | -first
 	pick := first &^ 1
 
-	p := spread(window&mask(first, 0, bits), bits) & (ones * uint64(byte(1)<<bits-1))
+	pivots := spread(window&mask(first, 0, bits), bits) & (ones * uint64(byte(1)<<bits-1))
 
 	var inverse uint64
 
-	for j := range uint64(inverseWords) {
-		equal := ^mask(nonzero((lanes+j*laneStep)^p, bits256), bits256-1, bits256)
+	// Read every word of the field's table, so that the time doesn't depend
+	// on the pivot: 2 words for GF(16), 32 for GF(256).
+	for j := range len(table) { //nolint:intrange // ctcheck accepts a range over a public length, and not over a slice
+		equal := ^mask(nonzero((lanes+uint64(j)*laneStep)^pivots, bits256), bits256-1, bits256)
 		inverse |= table[j] & equal
 	}
 
