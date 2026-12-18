@@ -10,10 +10,10 @@ package gf
 // nibble, so its product is the sum of one lookup in each table.
 //
 // The kernels are in _asm/amd64. A call updates one chunk of the columns, in
-// 1 to 6 vectors, of every row of C, as simd.rs's columns does. The loop over
-// the chunks is here. Prepare takes whole batches of elements, as the crate's
-// does: 32 for GF(16) and 4 for GF(256), the elements that its kernels turn
-// into multipliers together.
+// 1 to 6 vectors, of every row of C, as simd.rs's columns does. A row that
+// takes more than one chunk goes through [mulAddChunks]. Prepare takes whole
+// batches of elements, as the crate's does: 32 for GF(16) and 4 for GF(256),
+// the elements that its kernels turn into multipliers together.
 
 const (
 	vecLen = 32 // the size in bytes of a ymm register
@@ -40,12 +40,7 @@ var (
 	}
 )
 
-// mulAdd16Cols updates vectors of the columns that start at c, in every row of
-// C, which are rows. It adds the products of the same columns of the first inner
-// rows of B, which start at b, with the multipliers in a, as MulAdd takes them.
-// The rows of B and C are rowLen bytes apart. The vectors are 32 bytes apart,
-// except that the last is last bytes from the start, and may overlap the one
-// before it. The kernel reads and writes only the bytes of those vectors.
+// mulAdd16Cols is a [colsKernel] for GF(16): the vectors are 32 bytes apart.
 //
 //go:noescape
 //uov:ct
@@ -109,66 +104,41 @@ func prepareAVX2GF256(elems, out []byte) {
 	prepare256Batches(&elems[0], &out[0], batches)
 }
 
-// checkMulAdd checks the arguments of a MulAdd with multipliers of
-// multiplierLen bytes, and returns the number of rows of C and of B. The
-// kernels read a up to the last multiplier that the rows use, and the rows of b
-// and c as they are laid out, and nothing else.
+// mulAddAVX2GF16 is the MulAdd of the avx2 kernel of GF(16). It calls the
+// kernel itself when the row takes one chunk: see [mulAddChunks].
 //
 //nolint:varnamelen // a, b and c are the matrices of C += A·B
-func checkMulAdd(a []byte, stride int, b, c []byte, rowLen, multiplierLen int) (int, int) {
-	if rowLen < vecLen {
-		panic("gf: a row is shorter than a vector")
-	}
-
-	rows, inner := len(c)/rowLen, len(b)/rowLen
-	if rows == 0 || inner == 0 {
-		return 0, 0
-	}
-
-	// The division is exact: stride is in range if the multipliers of the last
-	// row end inside a, and the product that it replaces could overflow.
-	span := inner * multiplierLen
-	if len(a) < span || rows > 1 && (stride < 0 || stride > (len(a)-span)/(rows-1)) {
-		panic("gf: the multipliers are shorter than the rows use")
-	}
-
-	return rows, inner
-}
-
 func mulAddAVX2GF16(a []byte, stride int, b, c []byte, rowLen int) {
-	mulAddAVX2(true, a, stride, b, c, rowLen)
-}
-
-func mulAddAVX2GF256(a []byte, stride int, b, c []byte, rowLen int) {
-	mulAddAVX2(false, a, stride, b, c, rowLen)
-}
-
-// mulAddAVX2 is the MulAdd of the avx2 kernels of GF(16) if gf16 is set, and of
-// GF(256) if not.
-//
-//nolint:varnamelen // a, b and c are the matrices of C += A·B
-func mulAddAVX2(gf16 bool, a []byte, stride int, b, c []byte, rowLen int) {
-	multiplierLen := multiplierLenGF256
-	if gf16 {
-		multiplierLen = multiplierLenGF16
-	}
-
-	rows, inner := checkMulAdd(a, stride, b, c, rowLen, multiplierLen)
+	rows, inner := checkMulAdd(a, stride, b, c, rowLen, multiplierLenGF16)
 	if rows == 0 {
 		return
 	}
 
-	first := &a[0]
+	vectors, last, ok := oneChunk(rowLen, vecLen)
+	if !ok {
+		mulAddChunks(mulAdd16Cols, vecLen, &a[0], stride, b, inner, c, rows, rowLen)
 
-	for pos := 0; pos < rowLen; {
-		vectors, last := columns(rowLen, pos, vecLen)
-
-		if gf16 {
-			mulAdd16Cols(vectors, first, stride, &b[pos], inner, &c[pos], rows, rowLen, last)
-		} else {
-			mulAdd256Cols(vectors, first, stride, &b[pos], inner, &c[pos], rows, rowLen, last)
-		}
-
-		pos += vectors * vecLen
+		return
 	}
+
+	mulAdd16Cols(vectors, &a[0], stride, &b[0], inner, &c[0], rows, rowLen, last)
+}
+
+// mulAddAVX2GF256 is mulAddAVX2GF16 for GF(256).
+//
+//nolint:varnamelen // a, b and c are the matrices of C += A·B
+func mulAddAVX2GF256(a []byte, stride int, b, c []byte, rowLen int) {
+	rows, inner := checkMulAdd(a, stride, b, c, rowLen, multiplierLenGF256)
+	if rows == 0 {
+		return
+	}
+
+	vectors, last, ok := oneChunk(rowLen, vecLen)
+	if !ok {
+		mulAddChunks(mulAdd256Cols, vecLen, &a[0], stride, b, inner, c, rows, rowLen)
+
+		return
+	}
+
+	mulAdd256Cols(vectors, &a[0], stride, &b[0], inner, &c[0], rows, rowLen, last)
 }
