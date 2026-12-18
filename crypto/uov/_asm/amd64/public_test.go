@@ -175,8 +175,9 @@ func TestUnitsUseTheirTiersPredicate(t *testing.T) {
 	t.Parallel()
 
 	owner := map[string]cpu.Set{
-		"internal/gf/avx2_amd64.s": cpu.AVX2(),
-		"internal/gf/gfni_amd64.s": cpu.GFNI(),
+		"internal/gf/avx2_amd64.s":   cpu.AVX2(),
+		"internal/gf/gfni_amd64.s":   cpu.GFNI(),
+		"internal/gf/avx512_amd64.s": cpu.AVX512(),
 	}
 
 	for name, file := range units {

@@ -22,6 +22,10 @@ import (
 // A vector of B is one register and so is a sum, so a block holds fewer
 // registers than the avx2 one, and the shapes are those of the crate: 3 rows
 // of 3 vectors take 14 registers, the most of any.
+//
+// The avx512 kernels are the same code on zmm registers, 64 bytes at a time.
+// The shapes fit in 16 registers, so the kernels use Z0 to Z15, which
+// VZEROUPPER clears.
 
 const (
 	matrixLen  = 8  // the size in bytes of a bit matrix, which is a qword
@@ -55,6 +59,15 @@ func gfniFields(vec vector, fn16, fn256 string) []field {
 			fn: fn256, mult: 1, sums: 1, vec: vec, shapes: shapes,
 			newArith: func() arith { return gfni256{gfniVector{vec}} },
 		},
+	}
+}
+
+// genAVX512 emits the kernels of both fields on zmm registers. The prepares are
+// those of the gfni tier, which the avx512 tier shares: its multipliers are the
+// same.
+func genAVX512() {
+	for _, f := range gfniFields(zmm, "mulAddAVX512GF16Cols", "mulAddAVX512GF256Cols") {
+		genField(f)
 	}
 }
 

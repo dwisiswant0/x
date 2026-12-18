@@ -3,10 +3,12 @@ package main
 
 import (
 	"fmt"
+	"log"
 
 	. "github.com/mmcloughlin/avo/build"
 	. "github.com/mmcloughlin/avo/operand"
 	. "github.com/mmcloughlin/avo/reg"
+	"github.com/mmcloughlin/avo/x86"
 )
 
 // The kernels are simd.rs's columns, which every tier shares. A function takes
@@ -19,10 +21,13 @@ import (
 // What differs between the tiers is the arithmetic: how a vector of B and a
 // multiplier are loaded, how one multiplies the other into a sum, and how the
 // sum is reduced. That is the arith interface, as the Simd trait of simd.rs is,
-// and the tiers are in avx2.go and gfni.go, as x86.rs implements the trait.
+// and the tiers are in avx2.go and gfni.go, as x86.rs implements the trait. The
+// avx512 tier is the gfni arithmetic on zmm registers, which is the vector
+// type below.
 
 const (
 	vecLen = 32 // the size in bytes of a ymm register
+	zmmLen = 64 // the size in bytes of a zmm register
 	maxVec = 6  // the most vectors that a kernel updates
 	unroll = 4  // the number of products that the main loop adds per pass
 
@@ -47,6 +52,18 @@ type vector struct {
 	move func(src, dst Op)  // moves between a register and memory
 }
 
+// zmm is the vector of the avx512 tier. VPXORQ and VMOVDQU64 are the EVEX forms
+// of the xor and the move that need no AVX512VL, and no mask.
+//
+//nolint:gochecknoglobals // a read-only value, as the tier tables are
+var zmm = vector{
+	len:  zmmLen,
+	reg:  ZMM,
+	zero: zeroZMM,
+	xor:  func(a, b, dst Op) { VPXORQ(a, b, dst) },
+	move: func(src, dst Op) { VMOVDQU64(src, dst) },
+}
+
 // ymm is the vector of the avx2 and gfni tiers.
 //
 //nolint:gochecknoglobals // a read-only value, as the tier tables are
@@ -56,6 +73,23 @@ var ymm = vector{
 	zero: func(r VecVirtual) { VPXOR(r, r, r) },
 	xor:  func(a, b, dst Op) { VPXOR(a, b, dst) },
 	move: func(src, dst Op) { VMOVDQU(src, dst) },
+}
+
+// zeroZMM zeroes r with VPXORQ. avo takes VPXOR of a register with itself as a
+// zeroing idiom, which doesn't read the register, but not VPXORQ, so this marks
+// the instruction as one. Without the mark, avo takes a sum as live from the
+// entry of the function, gives it a register of its own there, and so uses Z16
+// and up, which VZEROUPPER doesn't clear and which then keep the sums of a
+// signing after it returns.
+func zeroZMM(r VecVirtual) {
+	i, err := x86.VPXORQ(r, r, r)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	i.CancellingInputs = true
+
+	Instruction(i)
 }
 
 // arith is the arithmetic of one field in one tier. The kernels hold the

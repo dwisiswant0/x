@@ -75,6 +75,8 @@ func TestDefaultTierGODEBUG(t *testing.T) {
 	tests := []struct{ tier, godebug, want string }{
 		{"avx2", "cpu.avx2=off", "generic"},
 		{"gfni", "cpu.avx=off", "avx2"},
+		{"avx512", "cpu.avx512f=off", "gfni"},
+		{"avx512", "cpu.avx512bw=off", "gfni"},
 	}
 
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
