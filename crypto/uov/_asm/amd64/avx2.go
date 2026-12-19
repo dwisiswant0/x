@@ -61,8 +61,8 @@ func avx2Fields(mask Mem) []field {
 	}
 }
 
-// genAVX2 emits the kernels of both fields: the multiply-add of each, and the
-// prepare of each (see prepare.go).
+// genAVX2 emits the kernels of both fields: the multiply-add of each, the
+// prepare of each (see prepare.go), and the inverse of GF(16).
 func genAVX2() {
 	mask := ConstData("nibbleMask", U64(0x0f0f_0f0f_0f0f_0f0f))
 
@@ -71,6 +71,39 @@ func genAVX2() {
 	}
 
 	genPrepare()
+	genInverse16()
+}
+
+// genInverse16 emits inverseAVX2GF16, the Inverse of GF(16) of the avx2, gfni
+// and avx512 tiers: one VPSHUFB looks up the element in every byte of pivots in
+// the table of the 16 inverses. Each inverse fills both nibbles of its byte, so the
+// result holds it in every element. The table is in a register, so no address
+// depends on the element.
+func genInverse16() {
+	data := make([]byte, elements16)
+
+	for a := 1; a < elements16; a++ {
+		for x := 1; x < elements16; x++ {
+			if mulField(a, x, nibbleWidth, poly16) == 1 {
+				data[a] = byte(x) | byte(x)<<nibbleWidth
+			}
+		}
+	}
+
+	inverses := constants("inverseBytes16", data)
+
+	Implement("inverseAVX2GF16")
+	Attributes(NOSPLIT)
+
+	r := loadGP(Param("pivots"))
+	pivots, table := XMM(), XMM()
+
+	VMOVQ(r, pivots)
+	VMOVDQU(inverses, table)
+	VPSHUFB(pivots, table, table)
+	VMOVQ(table, r)
+	Store(r, ReturnIndex(0))
+	RET()
 }
 
 // avx2Arith multiplies with VPSHUFB. A vector is two registers, its low and

@@ -37,6 +37,10 @@ const (
 	// it in bytes 4 to 7.
 	basis16 = uint64(0x8040_2010_0804_0201)
 
+	// identityMatrix is the identity in the layout of VGF2P8AFFINEQB, which
+	// reads the row of output bit r from byte 7-r: byte 7-r holds 1<<r.
+	identityMatrix = uint64(0x0102_0408_1020_4080)
+
 	nibbleWidth = 4  // the size in bits of a GF(16) element
 	qwordNibble = 16 // the nibbles of a qword
 	qwordBits   = 64 // the bits of a qword
@@ -71,14 +75,36 @@ func genAVX512() {
 	}
 }
 
-// genGFNI emits the kernels of both fields: the multiply-add of each, and the
-// prepare of GF(16). The prepare of GF(256) copies the elements, in Go.
+// genGFNI emits the kernels of both fields: the multiply-add of each, the
+// prepare of GF(16), and the inverse of GF(256). The prepare of GF(256) copies
+// the elements, in Go.
 func genGFNI() {
 	for _, f := range gfniFields(ymm, "mulAddGFNI16Cols", "mulAddGFNI256Cols") {
 		genField(f)
 	}
 
 	genPrepareGFNI16()
+	genInverseGFNI256()
+}
+
+// genInverseGFNI256 emits inverseGFNIGF256, the Inverse of GF(256) of the gfni
+// and avx512 tiers. VGF2P8AFFINEINVQB inverts every byte in GFNI's field,
+// which is UOV's, with 0 for 0, and then applies a bit matrix, here the
+// identity.
+func genInverseGFNI256() {
+	Implement("inverseGFNIGF256")
+	Attributes(NOSPLIT)
+
+	r, identity := loadGP(Param("pivots")), GP64()
+	pivots, matrix := XMM(), XMM()
+
+	MOVQ(U64(identityMatrix), identity)
+	VMOVQ(identity, matrix)
+	VMOVQ(r, pivots)
+	VGF2P8AFFINEINVQB(imm(0), matrix, pivots, pivots)
+	VMOVQ(pivots, r)
+	Store(r, ReturnIndex(0))
+	RET()
 }
 
 // gfniVector is what the arithmetics of both fields share: a vector of B is

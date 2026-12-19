@@ -2607,3 +2607,15 @@ prepareGFNI16Batches_loop:
 prepareGFNI16Batches_done:
 	VZEROUPPER
 	RET
+
+// func inverseGFNIGF256(pivots uint64) uint64
+// Requires: AVX, GFNI
+TEXT ·inverseGFNIGF256(SB), NOSPLIT, $0-16
+	MOVQ              pivots+0(FP), AX
+	MOVQ              $0x0102040810204080, CX
+	VMOVQ             CX, X1
+	VMOVQ             AX, X0
+	VGF2P8AFFINEINVQB $0x00, X1, X0, X0
+	VMOVQ             X0, AX
+	MOVQ              AX, ret+8(FP)
+	RET

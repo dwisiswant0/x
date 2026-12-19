@@ -27,13 +27,19 @@ const (
 var (
 	gfniGF16 = &Field{
 		Bits: bits16, MultiplierLen: multiplierLenGFNI16, Batch: batchGF16,
-		Prepare: prepareGFNIGF16, MulAdd: mulAddGFNIGF16, Inverse: inverse16,
+		Prepare: prepareGFNIGF16, MulAdd: mulAddGFNIGF16, Inverse: inverseAVX2GF16,
 	}
 	gfniGF256 = &Field{
 		Bits: bits256, MultiplierLen: multiplierLenGFNI256, Batch: 1,
-		Prepare: prepareGFNIGF256, MulAdd: mulAddGFNIGF256, Inverse: inverse256,
+		Prepare: prepareGFNIGF256, MulAdd: mulAddGFNIGF256, Inverse: inverseGFNIGF256,
 	}
 )
+
+// inverseGFNIGF256 is the Inverse of GF(256) of the gfni and avx512 tiers: one
+// VGF2P8AFFINEINVQB, which inverts in UOV's field.
+//
+//uov:ct
+func inverseGFNIGF256(pivots uint64) uint64
 
 // mulAddGFNI16Cols is a [colsKernel] for GF(16): the vectors are 32 bytes
 // apart.
