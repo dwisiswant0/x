@@ -27,11 +27,11 @@ const (
 var (
 	gfniGF16 = &Field{
 		Bits: bits16, MultiplierLen: multiplierLenGFNI16, Batch: batchGF16,
-		Prepare: prepareGFNIGF16, MulAdd: mulAddGFNIGF16,
+		Prepare: prepareGFNIGF16, MulAdd: mulAddGFNIGF16, Inverse: inverse16,
 	}
 	gfniGF256 = &Field{
 		Bits: bits256, MultiplierLen: multiplierLenGFNI256, Batch: 1,
-		Prepare: prepareGFNIGF256, MulAdd: mulAddGFNIGF256,
+		Prepare: prepareGFNIGF256, MulAdd: mulAddGFNIGF256, Inverse: inverse256,
 	}
 )
 

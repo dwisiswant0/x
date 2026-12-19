@@ -22,11 +22,11 @@ const vecLenAVX512 = 64 // the size in bytes of a zmm register
 var (
 	avx512GF16 = &Field{
 		Bits: bits16, MultiplierLen: multiplierLenGFNI16, Batch: batchGF16,
-		Prepare: prepareGFNIGF16, MulAdd: mulAddAVX512GF16,
+		Prepare: prepareGFNIGF16, MulAdd: mulAddAVX512GF16, Inverse: inverse16,
 	}
 	avx512GF256 = &Field{
 		Bits: bits256, MultiplierLen: multiplierLenGFNI256, Batch: 1,
-		Prepare: prepareGFNIGF256, MulAdd: mulAddAVX512GF256,
+		Prepare: prepareGFNIGF256, MulAdd: mulAddAVX512GF256, Inverse: inverse256,
 	}
 )
 

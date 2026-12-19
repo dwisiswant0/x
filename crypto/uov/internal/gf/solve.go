@@ -39,7 +39,6 @@ func inverseTable(bits uint) []uint64 {
 // systems make secret: call Wipe when done.
 type Solver struct {
 	f                 *Field
-	inverses          []uint64
 	unknowns, rowLen  int
 	picks             []uint64
 	buf               []byte // holds the slices below
@@ -65,14 +64,8 @@ func NewSolver(field *Field, unknowns, rowLen int) *Solver {
 		return b
 	}
 
-	inverses := inverses256
-	if field.Bits == bits16 {
-		inverses = inverses16
-	}
-
 	return &Solver{
 		f:                 field,
-		inverses:          inverses,
 		unknowns:          unknowns,
 		rowLen:            rowLen,
 		picks:             make([]uint64, unknowns),
@@ -100,9 +93,9 @@ func (s *Solver) Wipe() {
 // the diagonal on are all 0 while a later entry isn't.
 //
 // If a diagonal entry is 0, Solve adds a later column to fix it. It looks for
-// one in those 64 bits only, and reads the whole inverse table to find the
-// inverse, so that neither the column it adds nor the pivot shows in the
-// timing.
+// one in those 64 bits only, and finds the inverse with Field.Inverse, whose
+// time doesn't depend on the element, so that neither the column it adds nor
+// the pivot shows in the timing.
 //
 //nolint:varnamelen // l and x are L and x of the specification
 func (s *Solver) Solve(l, x []byte) bool {
@@ -159,9 +152,11 @@ func (s *Solver) eliminate(l []byte, col int, solvable *uint64) {
 	candidates := min(unknowns-col, perWord)
 
 	window := packWord(s.row[:perWord], bits)
-	pick, scale := pivot(window, uint(candidates), bits, s.inverses, solvable)
+	pick, pivots := pivot(window, uint(candidates), bits, solvable)
 	s.picks[col] = pick
-	unpackWord(s.factors, scale, bits)
+	// The factors are the pivot's inverse for column col and for the picked
+	// column, and 0 for the others.
+	unpackWord(s.factors, field.Inverse(pivots)&mask(pick|1, 0, bits), bits)
 
 	clear(s.scaled)
 	field.Prepare(s.factors, s.factorMultipliers)
@@ -175,31 +170,45 @@ func (s *Solver) eliminate(l []byte, col int, solvable *uint64) {
 // pivot picks the pivot of one column from window, which holds the column's
 // entries in the row being eliminated, at and after the diagonal, of which
 // the first candidates count. It returns the pick, which marks the column to
-// add if the diagonal entry is 0, and the scale, which holds the pivot's
-// inverse in the elements of the diagonal and of the picked column. It clears
-// the top bit of solvable if there's no pivot.
+// add if the diagonal entry is 0, and the pivot in every byte, which is what
+// Field.Inverse takes. It clears the top bit of solvable if there's no pivot.
 //
-//uov:public bits, table
+//uov:public bits
 //uov:ct
-func pivot(window uint64, candidates, bits uint, table []uint64, solvable *uint64) (uint64, uint64) {
+func pivot(window uint64, candidates, bits uint, solvable *uint64) (uint64, uint64) {
 	window &= ^uint64(0) >> (wordBits - candidates*bits)
 	nonzeros := nonzero(window, bits)
 	first := (nonzeros & -nonzeros) >> (bits - 1)
 	*solvable &= first | -first
-	pick := first &^ 1
 
-	pivots := spread(window&mask(first, 0, bits), bits) & (ones * uint64(byte(1)<<bits-1))
+	return first &^ 1, spread(window&mask(first, 0, bits), bits) & (ones * uint64(byte(1)<<bits-1))
+}
 
+// inverse16 and inverse256 are the Field.Inverse of the tiers that have no
+// instruction for it.
+//
+//uov:ct
+func inverse16(pivots uint64) uint64 { return scanInverses(pivots, bits16, inverses16) }
+
+//uov:ct
+func inverse256(pivots uint64) uint64 { return scanInverses(pivots, bits256, inverses256) }
+
+// scanInverses returns the inverse of the element in every byte of pivots,
+// in every element of the word. It reads every word of the field's table, so
+// that the time doesn't depend on the element: 2 words for GF(16), 32 for
+// GF(256).
+//
+//uov:public bits, table
+//uov:ct
+func scanInverses(pivots uint64, bits uint, table []uint64) uint64 {
 	var inverse uint64
 
-	// Read every word of the field's table, so that the time doesn't depend
-	// on the pivot: 2 words for GF(16), 32 for GF(256).
 	for j := range len(table) { //nolint:intrange // ctcheck accepts a range over a public length, and not over a slice
 		equal := ^mask(nonzero((lanes+uint64(j)*laneStep)^pivots, bits256), bits256-1, bits256)
 		inverse |= table[j] & equal
 	}
 
-	return pick, spread(inverse, bits) & mask(pick|1, 0, bits)
+	return spread(inverse, bits)
 }
 
 // packWord returns the elements of elems as a little-endian word.

@@ -32,11 +32,11 @@ const (
 var (
 	avx2GF16 = &Field{
 		Bits: bits16, MultiplierLen: multiplierLenGF16, Batch: batchGF16,
-		Prepare: prepareAVX2GF16, MulAdd: mulAddAVX2GF16,
+		Prepare: prepareAVX2GF16, MulAdd: mulAddAVX2GF16, Inverse: inverse16,
 	}
 	avx2GF256 = &Field{
 		Bits: bits256, MultiplierLen: multiplierLenGF256, Batch: batchGF256,
-		Prepare: prepareAVX2GF256, MulAdd: mulAddAVX2GF256,
+		Prepare: prepareAVX2GF256, MulAdd: mulAddAVX2GF256, Inverse: inverse256,
 	}
 )
 

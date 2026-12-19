@@ -141,6 +141,36 @@ func TestInverseTables(t *testing.T) {
 	}
 }
 
+// TestInverse checks the Inverse of every field of every tier for every
+// element, against the inverse that refMul finds by search: the element in
+// every byte has to give its inverse in every element of the word.
+func TestInverse(t *testing.T) {
+	t.Parallel()
+
+	for _, bits := range []int{bits16, bits256} {
+		for name, field := range testFields(bits) {
+			for elem := range 1 << bits {
+				var inverse byte
+
+				for x := 1; x < 1<<bits; x++ {
+					if refMul(byte(elem), byte(x), uint(bits)) == 1 {
+						inverse = byte(x)
+					}
+				}
+
+				want := uint64(ones) * uint64(inverse)
+				if bits == bits16 {
+					want *= 0x11 // both nibbles of every byte
+				}
+
+				if got := field.Inverse(ones * uint64(elem)); got != want {
+					t.Errorf("%s GF(2^%d): Inverse of %#x = %#016x, want %#016x", name, bits, elem, got, want)
+				}
+			}
+		}
+	}
+}
+
 func TestPackUnpack(t *testing.T) {
 	t.Parallel()
 
