@@ -183,8 +183,8 @@ func katSign(t *testing.T, tier *gf.Tier, p *Params, rng *drbg, msg []byte, coun
 }
 
 // TestKAT reproduces pqov's known-answer files for every parameter set, as
-// rust-uov's tests/kat.rs does, and checks their digests. With -short it
-// covers IS and IP only.
+// rust-uov's tests/kat.rs does, and checks their digests. With -short or the
+// race detector it covers IS and IP only.
 func TestKAT(t *testing.T) {
 	t.Parallel()
 

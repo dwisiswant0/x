@@ -15,9 +15,11 @@ const implementationEnv = "UOV_IMPLEMENTATION"
 func allSets() []*Params { return []*Params{IS(), IP(), III(), V()} }
 
 // testSets returns the sets that the slow tests cover: all four, or IS and IP
-// with -short.
+// with -short or the race detector. The repository's tests.yaml runs -race
+// without -short, and under the race detector the generic tier's KATs of III
+// and V outlast go test's default timeout of 10 minutes.
 func testSets() []*Params {
-	if testing.Short() {
+	if testing.Short() || raceEnabled {
 		return []*Params{IS(), IP()}
 	}
 
