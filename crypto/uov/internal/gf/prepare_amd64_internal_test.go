@@ -9,13 +9,25 @@ import (
 	"go.dw1.io/x/crypto/uov/internal/uovtest" //nolint:depguard // depguard has no allowlist without a config
 )
 
-// TestPrepare checks the avx2 multipliers against the generic ones, element
-// value by element value. A multiplier has no layout in common with the
-// generic one, so it multiplies the byte values 0 to 255, which hold every
-// pair of GF(16) elements, with every element in turn, and compares the
-// products. The elements shift by one in each round, so that every value takes
-// every place of a batch. The buffers are guarded, so a kernel that reads or
-// writes past a batch faults.
+// accelerated returns the fields of the accelerated tiers that this CPU runs.
+func accelerated() []*Field {
+	tiers := acceleratedTiers()
+	fields := make([]*Field, 0, 2*len(tiers))
+
+	for _, tier := range tiers {
+		fields = append(fields, tier.GF16, tier.GF256)
+	}
+
+	return fields
+}
+
+// TestPrepare checks the multipliers of every accelerated tier against the
+// generic ones, element value by element value. A multiplier has no layout in
+// common with the generic one, so it multiplies the byte values 0 to 255, which
+// hold every pair of GF(16) elements, with every element in turn, and compares
+// the products. The elements shift by one in each round, so that every value
+// takes every place of a batch. The buffers are guarded, so a kernel that reads
+// or writes past a batch faults.
 func TestPrepare(t *testing.T) {
 	t.Parallel()
 
@@ -26,7 +38,7 @@ func TestPrepare(t *testing.T) {
 		values[i] = byte(i)
 	}
 
-	for _, field := range []*Field{avx2GF16, avx2GF256} {
+	for _, field := range accelerated() {
 		ref := Generic256
 		if field.Bits == bits16 {
 			ref = Generic16
@@ -69,12 +81,13 @@ func TestPrepare(t *testing.T) {
 	}
 }
 
-// TestPrepareChecks checks that the avx2 Prepare refuses the arguments that
-// would make it read or write out of bounds.
+// TestPrepareChecks checks that the Prepare of every accelerated tier refuses
+// the arguments that would make it read or write out of bounds. With batches of
+// one element, a short batch and an extra element are whole batches.
 func TestPrepareChecks(t *testing.T) {
 	t.Parallel()
 
-	for _, field := range []*Field{avx2GF16, avx2GF256} {
+	for _, field := range accelerated() {
 		need := 2 * field.Batch * field.MultiplierLen
 
 		for _, test := range []struct {
@@ -86,8 +99,8 @@ func TestPrepareChecks(t *testing.T) {
 			{"exact", 2 * field.Batch, need, false},
 			{"a longer out", 2 * field.Batch, need + 1, false},
 			{"no elements", 0, 0, false},
-			{"a short batch", 2*field.Batch - 1, need, true},
-			{"an extra element", 2*field.Batch + 1, need + field.MultiplierLen, true},
+			{"a short batch", 2*field.Batch - 1, need, field.Batch > 1},
+			{"an extra element", 2*field.Batch + 1, need + field.MultiplierLen, field.Batch > 1},
 			{"a short out", 2 * field.Batch, need - 1, true},
 			{"no out", 2 * field.Batch, 0, true},
 		} {

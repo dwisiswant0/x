@@ -64,16 +64,17 @@ func TestDefaultTier(t *testing.T) {
 
 // TestDefaultTierGODEBUG runs TestDefaultTier in a copy of the test binary with
 // the CPU feature that an accelerated tier needs switched off through GODEBUG,
-// and wants the generic tier. A tier whose feature the environment switches off
-// mustn't be picked, even though the hardware has it.
+// and wants the tier that comes next. A tier whose feature the environment
+// switches off mustn't be picked, even though the hardware has it.
 //
 // A build without the tier, or a CPU that can't run it, skips its case: there
-// the child would get generic whatever GODEBUG says.
+// the child would get another tier whatever GODEBUG says.
 func TestDefaultTierGODEBUG(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct{ tier, godebug, want string }{
 		{"avx2", "cpu.avx2=off", "generic"},
+		{"gfni", "cpu.avx=off", "avx2"},
 	}
 
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {

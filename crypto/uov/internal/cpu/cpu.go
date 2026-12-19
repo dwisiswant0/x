@@ -8,7 +8,11 @@
 //     doesn't check for.
 //
 // Detection comes from [golang.org/x/sys/cpu]. It honors the cpu.<name>=off
-// options of GODEBUG, so GODEBUG=cpu.avx2=off makes the avx2 tier unusable.
+// options of GODEBUG, so GODEBUG=cpu.avx2=off makes the avx2 and gfni tiers
+// unusable. The GFNI flag of the gfni tier is the exception to the x/sys
+// fields: x/sys reports GFNI only on a CPU with AVX-512, so this package reads
+// the bit itself (see hasGFNI), and GODEBUG=cpu.avx=off clears it, which leaves
+// the avx2 tier.
 package cpu
 
 import (
@@ -24,7 +28,9 @@ type feature struct {
 	isa string
 
 	// has points at the x/sys flag, so a read sees the GODEBUG overrides that
-	// x/sys applied when the program started.
+	// x/sys applied when the program started. The GFNI flag of the gfni tier
+	// points at [hasGFNI] instead, which this package computes after x/sys has
+	// applied them.
 	has *bool
 }
 
@@ -71,6 +77,24 @@ func (s Set) ISAs() []string {
 func AVX2() Set {
 	return Set{
 		features: []feature{{isa: "AVX2", has: &xcpu.X86.HasAVX2}},
+		baseline: []string{"AVX"},
+	}
+}
+
+// GFNI returns the features of the gfni tier, which is rust-uov's GfniGf16 and
+// GfniGf256 backends. rust-uov enables them when the CPU has AVX2 and GFNI
+// (gf.rs:97). The kernels use the VEX forms of the GFNI instructions on 256-bit
+// vectors, so the tier needs no AVX-512, and an Alder Lake CPU can
+// run it.
+//
+// The baseline is that of AVX2. The GFNI flag is [hasGFNI]: it follows AVX, so
+// GODEBUG=cpu.avx=off turns the tier off and leaves avx2.
+func GFNI() Set {
+	return Set{
+		features: []feature{
+			{isa: "AVX2", has: &xcpu.X86.HasAVX2},
+			{isa: "GFNI", has: &hasGFNI},
+		},
 		baseline: []string{"AVX"},
 	}
 }

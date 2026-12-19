@@ -36,7 +36,9 @@ jobs:
 
   # Check the tier that Default picks on amd64. TestDefaultTierGODEBUG covers
   # the fallback when a CPU feature is switched off, and every job that tests
-  # the whole module runs it. Every hosted runner has AVX2.
+  # the whole module runs it. Every hosted runner has AVX2, and some have GFNI,
+  # which makes gfni the default. cpu.avx=off switches GFNI off and leaves AVX2,
+  # so the default is avx2 whatever the runner has.
   test-amd64-tiers:
     runs-on: ubuntu-latest
     defaults:
@@ -50,16 +52,28 @@ jobs:
           cache: false
       - run: go test -run '^TestDefaultTier$' ./internal/gf
         env:
+          GODEBUG: cpu.avx=off
           UOV_WANT_DEFAULT: avx2
 
-  # Run the avx2 tier under Intel SDE, which emulates a Haswell CPU on every
-  # run, whatever CPU the runner has: the first generation that has AVX2, with
-  # no AVX-512 and no GFNI, so the tier can't use an instruction that its
-  # predicate doesn't name. The test binaries are built outside SDE and run
-  # inside it, so the compiler isn't emulated.
-  test-amd64-avx2-sde:
+  # Run the avx2 and gfni tiers under Intel SDE, which emulates one CPU on every
+  # run, whatever CPU the runner has, so a tier can't use an instruction that
+  # its predicate doesn't name. -hsw is Haswell, the first generation that has
+  # AVX2, with no AVX-512 and no GFNI: the default there is avx2. -adl is Alder
+  # Lake, which has the VEX forms of GFNI and no AVX-512: the default there is
+  # gfni. The test binaries are built outside SDE and run inside it, so the
+  # compiler isn't emulated.
+  test-amd64-sde:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cpu: hsw
+            tier: avx2
+          - cpu: adl
+            tier: gfni
+            fallback: avx2
     defaults:
       run:
         working-directory: crypto/uov
@@ -126,8 +140,14 @@ jobs:
             fi
             return "$rc"
           }
-          UOV_WANT_DEFAULT=avx2 sde hsw gf 300
-          UOV_IMPLEMENTATION=avx2 sde hsw root 600 -test.run '^TestKAT$/^avx2$'
+          UOV_WANT_DEFAULT=${{ matrix.tier }} sde ${{ matrix.cpu }} gf 300
+          UOV_IMPLEMENTATION=${{ matrix.tier }} sde ${{ matrix.cpu }} root 600 -test.run '^TestKAT$/^${{ matrix.tier }}$'
+          # TestDefaultTierGODEBUG can't run here, so check the fallback that it
+          # checks, on the one CPU where it means something: cpu.avx=off turns
+          # GFNI off, and leaves AVX2.
+          if [ -n "${{ matrix.fallback }}" ]; then
+            GODEBUG=cpu.avx=off UOV_WANT_DEFAULT=${{ matrix.fallback }} sde ${{ matrix.cpu }} gf 300 -test.run '^TestDefaultTier$'
+          fi
 
   # s390x is big-endian, so this job runs the known-answer tests on the byte
   # order that the other jobs never see. The test binary is built on the host
