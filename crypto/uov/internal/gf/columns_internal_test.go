@@ -2,7 +2,11 @@
 
 package gf
 
-import "testing"
+import (
+	"testing"
+
+	"go.dw1.io/x/crypto/uov/internal/uovtest" //nolint:depguard // depguard has no allowlist without a config
+)
 
 // TestColumns checks the chunks that the SIMD kernels are called for, with
 // the vectors of neon and of avx2, whatever the length of the row. They cover
@@ -44,4 +48,48 @@ func checkChunk(t *testing.T, rowLen, pos, width int) int {
 	}
 
 	return next
+}
+
+// TestMulAddChecks checks that the kernels of every SIMD tier refuse the
+// arguments that would make them read or write out of bounds, which the Go
+// kernels refuse by slicing.
+func TestMulAddChecks(t *testing.T) {
+	t.Parallel()
+
+	const rowLen, rows, inner = 40, 3, 2
+
+	for _, tier := range acceleratedTiers() {
+		for _, field := range []*Field{tier.GF16, tier.GF256} {
+			var (
+				need = (rows-1)*2*field.MultiplierLen + inner*field.MultiplierLen
+				src  = make([]byte, inner*rowLen)
+				dst  = make([]byte, rows*rowLen)
+			)
+
+			for _, test := range []struct {
+				name   string
+				a      []byte
+				stride int
+				rowLen int
+				panics bool
+			}{
+				{"exact", make([]byte, need), 2 * field.MultiplierLen, rowLen, false},
+				{"a short row", make([]byte, need), 2 * field.MultiplierLen, minRowLen - 1, true},
+				{"short multipliers", make([]byte, need-1), 2 * field.MultiplierLen, rowLen, true},
+				{"a stride too long", make([]byte, need), 2*field.MultiplierLen + 1, rowLen, true},
+				{"a negative stride", make([]byte, need), -1, rowLen, true},
+				{"a stride that overflows", make([]byte, need), 1 << 62, rowLen, true},
+			} {
+				func() {
+					defer func() {
+						if got := recover() != nil; got != test.panics {
+							t.Errorf("%s GF(2^%d), %s: panicked: %v, want %v", tier.Name, field.Bits, test.name, got, test.panics)
+						}
+					}()
+
+					field.MulAdd(uovtest.Guarded(t, len(test.a)), test.stride, src, dst, test.rowLen)
+				}()
+			}
+		}
+	}
 }

@@ -58,9 +58,13 @@ func sign(tier *gf.Tier, priv *PrivateKey, msg []byte, salt *[saltSize]byte, new
 		copy(rhs, w.y)
 		clear(w.px)
 
+		// Row i of px is row i of P1 times the vinegar. Each row of P1 starts
+		// on the diagonal.
 		entries := priv.p1
 		for i := range v {
-			entries = addRowProduct(vinegar, entries, w.px[i*mb:(i+1)*mb], i, v-i)
+			row := entries[:(v-i)*mb]
+			vinegar.MulAdd(i, 0, row, w.px[i*mb:(i+1)*mb], mb)
+			entries = entries[len(row):]
 		}
 
 		vinegar.MulAdd(0, v, w.px, rhs, mb)
@@ -80,16 +84,6 @@ func sign(tier *gf.Tier, priv *PrivateKey, msg []byte, salt *[saltSize]byte, new
 	}
 
 	return errSigningFailed
-}
-
-// addRowProduct adds to out the product of x by the first count entries of
-// entries, which are m-vectors, with x's elements from first on. It returns
-// the entries after those.
-func addRowProduct(x gf.Multipliers, entries, out []byte, first, count int) []byte {
-	mb := len(out)
-	x.MulAdd(first, 0, entries[:count*mb], out, mb)
-
-	return entries[count*mb:]
 }
 
 // signWork is the scratch of one signature. Everything in it derives from the
