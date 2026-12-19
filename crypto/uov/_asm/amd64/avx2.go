@@ -48,13 +48,13 @@ func avx2Fields(mask Mem) []field {
 		// all its vectors, one product register, and a multiplier for one row at a
 		// time. simd.rs picks its shapes for a larger register file, and these are
 		// the widest that fit.
-		{fn: "mulAdd16Cols", mult: mult16, sums: 2, newArith: newArith(mult16), shapes: [maxVec]shape{
+		{fn: "mulAdd16Cols", mult: mult16, sums: 2, vec: ymm, newArith: newArith(mult16), shapes: [maxVec]shape{
 			{rows: 4, parts: 2}, {rows: 2, parts: 2}, {rows: 1, parts: 1},
 			{rows: 1, parts: 1}, {rows: 1, parts: 1}, {rows: 1, parts: 1},
 		}},
 		// GF(256): 1 sum per vector and row, 2 tables. 4 rows of 2 vectors and 2
 		// rows of 3 take 16 registers, and 1 row of 6 vectors takes 11.
-		{fn: "mulAdd256Cols", mult: mult256, sums: 1, newArith: newArith(mult256), shapes: [maxVec]shape{
+		{fn: "mulAdd256Cols", mult: mult256, sums: 1, vec: ymm, newArith: newArith(mult256), shapes: [maxVec]shape{
 			{rows: 4, parts: 2}, {rows: 4, parts: 2}, {rows: 2, parts: 2},
 			{rows: 1, parts: 1}, {rows: 1, parts: 1}, {rows: 1, parts: 1},
 		}},
