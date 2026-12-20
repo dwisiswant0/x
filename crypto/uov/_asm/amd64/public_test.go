@@ -122,12 +122,13 @@ func runPostCases(t *testing.T, tests []postCase) {
 // TestUnitsUseTheirTiersPredicate checks that each generated file takes the
 // instruction sets of the predicate of the narrowest tier that uses it. An
 // instruction of another set in an avx2 file would fault on a CPU that runs
-// the tier without it.
+// the tier without it, and so would one of AVX-512 in a gfni file.
 func TestUnitsUseTheirTiersPredicate(t *testing.T) {
 	t.Parallel()
 
 	owner := map[string]cpu.Set{
 		"internal/gf/avx2_amd64.s": cpu.AVX2(),
+		"internal/gf/gfni_amd64.s": cpu.GFNI(),
 	}
 
 	for name, file := range units {
@@ -147,8 +148,10 @@ func TestUnitsUseTheirTiersPredicate(t *testing.T) {
 		t.Errorf("%d units, but the test expects %d generated files", len(units), len(owner))
 	}
 
-	if slices.Contains(cpu.AVX2().ISAs(), "AVX512F") {
-		t.Errorf("cpu.AVX2().ISAs() allows AVX512F")
+	for name, set := range map[string]cpu.Set{"AVX2": cpu.AVX2(), "GFNI": cpu.GFNI()} {
+		if slices.Contains(set.ISAs(), "AVX512F") {
+			t.Errorf("cpu.%s().ISAs() allows AVX512F", name)
+		}
 	}
 }
 
