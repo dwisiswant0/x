@@ -31,7 +31,9 @@ func TestTiers(t *testing.T) {
 func checkField(t *testing.T, name string, field *Field, bits int) {
 	t.Helper()
 
-	if field == nil || field.Prepare == nil || field.MulAdd == nil || field.MultiplierLen <= 0 || field.Batch <= 0 {
+	complete := field != nil && field.Prepare != nil && field.MulAdd != nil && field.Inverse != nil &&
+		field.MultiplierLen > 0 && field.Batch > 0
+	if !complete {
 		t.Errorf("%s: incomplete field %+v", name, field)
 	} else if field.Bits != bits {
 		t.Errorf("%s: a field of %d bits, want %d", name, field.Bits, bits)

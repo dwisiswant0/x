@@ -46,6 +46,11 @@ type Field struct {
 	// A[r][k] is the multiplier at byte r*stride + k*MultiplierLen of a, and k
 	// runs over the rows of B.
 	MulAdd func(a []byte, stride int, b, c []byte, rowLen int)
+
+	// Inverse returns the inverse of the element that every byte of pivots
+	// holds, in every element of the word, or 0 for the element 0. Its time
+	// must not depend on the element, because the solver's pivots are secret.
+	Inverse func(pivots uint64) uint64
 }
 
 // Elements returns the number of elements in n packed bytes.

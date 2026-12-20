@@ -19,9 +19,11 @@ const (
 var (
 	neon16 = &Field{
 		Bits: bits16, MultiplierLen: multiplierLen16Neon, Batch: 1, Prepare: prepareNEON16, MulAdd: mulAddNEON16,
+		Inverse: inverse16,
 	}
 	neon256 = &Field{
 		Bits: bits256, MultiplierLen: multiplierLen256Neon, Batch: 1, Prepare: prepareNEON256, MulAdd: mulAddNEON256,
+		Inverse: inverse256,
 	}
 )
 

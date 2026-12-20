@@ -4128,3 +4128,18 @@ prepare256Batches_loop:
 prepare256Batches_done:
 	VZEROUPPER
 	RET
+
+DATA inverseBytes16<>+0(SB)/8, $0x6677bbddee991100
+DATA inverseBytes16<>+8(SB)/8, $0x883344aa55cc22ff
+GLOBL inverseBytes16<>(SB), RODATA|NOPTR, $16
+
+// func inverseAVX2GF16(pivots uint64) uint64
+// Requires: AVX
+TEXT ·inverseAVX2GF16(SB), NOSPLIT, $0-16
+	MOVQ    pivots+0(FP), AX
+	VMOVQ   AX, X0
+	VMOVDQU inverseBytes16<>+0(SB), X1
+	VPSHUFB X0, X1, X1
+	VMOVQ   X1, AX
+	MOVQ    AX, ret+8(FP)
+	RET

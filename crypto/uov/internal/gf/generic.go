@@ -15,8 +15,14 @@ const (
 //
 //nolint:gochecknoglobals // immutable kernel tables, as the tiers that hold them
 var (
-	Generic16  = &Field{Bits: bits16, MultiplierLen: multiplierLen16, Batch: 1, Prepare: prepare16, MulAdd: mulAdd16}
-	Generic256 = &Field{Bits: bits256, MultiplierLen: multiplierLen256, Batch: 1, Prepare: prepare256, MulAdd: mulAdd256}
+	Generic16 = &Field{
+		Bits: bits16, MultiplierLen: multiplierLen16, Batch: 1,
+		Prepare: prepare16, MulAdd: mulAdd16, Inverse: inverse16,
+	}
+	Generic256 = &Field{
+		Bits: bits256, MultiplierLen: multiplierLen256, Batch: 1,
+		Prepare: prepare256, MulAdd: mulAdd256, Inverse: inverse256,
+	}
 )
 
 func prepare16(elems, out []byte) {

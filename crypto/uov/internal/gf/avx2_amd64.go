@@ -32,13 +32,19 @@ const (
 var (
 	avx2GF16 = &Field{
 		Bits: bits16, MultiplierLen: multiplierLenGF16, Batch: batchGF16,
-		Prepare: prepareAVX2GF16, MulAdd: mulAddAVX2GF16,
+		Prepare: prepareAVX2GF16, MulAdd: mulAddAVX2GF16, Inverse: inverseAVX2GF16,
 	}
 	avx2GF256 = &Field{
 		Bits: bits256, MultiplierLen: multiplierLenGF256, Batch: batchGF256,
-		Prepare: prepareAVX2GF256, MulAdd: mulAddAVX2GF256,
+		Prepare: prepareAVX2GF256, MulAdd: mulAddAVX2GF256, Inverse: inverse256,
 	}
 )
+
+// inverseAVX2GF16 is the Inverse of GF(16) of the avx2, gfni and avx512 tiers:
+// one VPSHUFB in a table of the 16 inverses.
+//
+//uov:ct
+func inverseAVX2GF16(pivots uint64) uint64
 
 // mulAdd16Cols is a [colsKernel] for GF(16): the vectors are 32 bytes apart.
 //
