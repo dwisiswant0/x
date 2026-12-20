@@ -14,7 +14,8 @@ import (
 // postProcess moves it there. Everything the post-pass finds wrong fails
 // generation, so a kernel never reaches a .s file with a branch that nobody
 // justified, an instruction that the CPU predicate of the tier that uses the
-// file doesn't cover, or a register that only EVEX can name.
+// file doesn't cover, or a register that only an EVEX encoding can name, which
+// that predicate doesn't cover either.
 
 const (
 	publicPrefix   = "// public:"
@@ -30,20 +31,23 @@ var (
 	// operands.
 	divRE = regexp.MustCompile(`^I?DIV[BWLQ]?$`)
 
-	// wideRegRE matches a ymm register anywhere in the operands. Code that
-	// uses one has to clear the upper halves with VZEROUPPER before it
+	// wideRegRE matches a ymm or zmm register anywhere in the operands. Code
+	// that uses one has to clear the upper halves with VZEROUPPER before it
 	// returns: until then, the SSE code that the caller runs pays a transition
 	// penalty or a false dependency on them.
-	wideRegRE = regexp.MustCompile(`\bY(?:1[0-5]|[0-9])\b`)
+	wideRegRE = regexp.MustCompile(`\b[YZ](?:[12]?[0-9]|3[01])\b`)
 
-	// evexRegRE matches an operand that only an EVEX encoding can name: X16 to
-	// X31, Y16 to Y31, any zmm register and any opmask register.
-	evexRegRE = regexp.MustCompile(`\b(?:[XY](?:1[6-9]|2[0-9]|3[01])|Z(?:[12]?[0-9]|3[01])|K[0-7])\b`)
+	// evexZmmRE, evexXYRE and evexMaskRE match the operands that only an EVEX
+	// encoding can name: any zmm register, X16 to X31 and Y16 to Y31, and any
+	// opmask register. See [checkEVEX].
+	evexZmmRE  = regexp.MustCompile(`\bZ(?:[12]?[0-9]|3[01])\b`)
+	evexXYRE   = regexp.MustCompile(`\b[XY](?:1[6-9]|2[0-9]|3[01])\b`)
+	evexMaskRE = regexp.MustCompile(`\bK[0-7]\b`)
 
 	errISA        = errors.New("instruction set is not in the allowlist")
-	errEVEX       = errors.New("register needs an EVEX encoding, but the tier has no AVX-512")
+	errEVEX       = errors.New("register needs an EVEX encoding that the allowlist doesn't cover")
 	errBareJump   = errors.New("conditional jump has no // public: reason")
-	errDirtyUpper = errors.New("RET after ymm code has no VZEROUPPER just before it")
+	errDirtyUpper = errors.New("RET after ymm or zmm code has no VZEROUPPER just before it")
 	errStrayWhy   = errors.New("a // public: reason is not followed by a conditional jump")
 	errEmptyWhy   = errors.New("a // public: reason needs text")
 	errDivision   = errors.New("division is not constant-time")
@@ -59,8 +63,9 @@ var (
 //   - a "// Requires:" line that names an instruction set outside allowed is
 //     an error;
 //   - a division is an error;
-//   - an operand that only EVEX can name is an error: see [checkEVEX];
-//   - a RET after code that uses a ymm register needs a VZEROUPPER just
+//   - an operand that only EVEX can name is an error unless the allowlist
+//     covers it: see [checkEVEX];
+//   - a RET after code that uses a ymm or zmm register needs a VZEROUPPER just
 //     before it: see [upper].
 func postProcess(src string, allowed []string) (string, error) {
 	lines := strings.Split(src, "\n")
@@ -87,7 +92,7 @@ func postProcess(src string, allowed []string) (string, error) {
 			continue
 		}
 
-		err := checkEVEX(text)
+		err := checkEVEX(text, allowed)
 		if err != nil {
 			return "", fmt.Errorf("line %d: %w", lineNo, err)
 		}
@@ -113,11 +118,11 @@ func postProcess(src string, allowed []string) (string, error) {
 }
 
 // upper follows one function, from its TEXT line, to check that every RET
-// after code that uses a ymm register comes just after a VZEROUPPER. A label
+// after code that uses a ymm or zmm register comes just after a VZEROUPPER. A label
 // clears the last instruction, because a jump to the label may skip the
 // VZEROUPPER above it.
 type upper struct {
-	wide bool   // the function has used a ymm register
+	wide bool   // the function has used a ymm or zmm register
 	last string // the mnemonic of the instruction before this line
 }
 
@@ -204,21 +209,38 @@ func checkRequires(text string, allowed []string) error {
 }
 
 // checkEVEX fails if the instruction in text names a register that only an EVEX
-// encoding can address: X16 to X31, Y16 to Y31, a zmm register or an opmask.
+// encoding can address, and that allowed doesn't cover: a zmm register needs
+// AVX512F, X16 to X31 and Y16 to Y31 need AVX512VL, and an opmask register is
+// never allowed.
 //
 // avo picks the form of an instruction from the operand types before it
 // allocates registers, so a VEX form such as the ymm VPSHUFB, which avo labels
 // AVX2, passes [checkRequires]. The allocator then may use all 32 vector
 // registers, and when it hands such a form X16 or higher, the assembler encodes
-// the instruction in EVEX. A CPU without AVX-512 faults on it.
-func checkEVEX(text string) error {
+// the instruction in EVEX. A CPU without AVX-512 faults on it, and one that has
+// no AVX512VL faults on the EVEX form of a ymm register.
+func checkEVEX(text string, allowed []string) error {
 	if mnemonic(text) == "" {
 		return nil
 	}
 
-	fields := code(text)
-	if reg := evexRegRE.FindString(strings.Join(fields[1:], " ")); reg != "" {
-		return fmt.Errorf("%q names %s: %w", text, reg, errEVEX)
+	operands := strings.Join(code(text)[1:], " ")
+
+	// The kernels use neither an opmask nor the extra registers of ymm, so the
+	// allowlist of a unit has to name AVX512F for zmm, and no unit may use K.
+	rules := []struct {
+		reg *regexp.Regexp
+		isa string // "" if no unit may name the register
+	}{
+		{evexZmmRE, "AVX512F"},
+		{evexXYRE, "AVX512VL"},
+		{evexMaskRE, ""},
+	}
+
+	for _, rule := range rules {
+		if reg := rule.reg.FindString(operands); reg != "" && (rule.isa == "" || !slices.Contains(allowed, rule.isa)) {
+			return fmt.Errorf("%q names %s: %w", text, reg, errEVEX)
+		}
 	}
 
 	return nil

@@ -8,17 +8,17 @@ import (
 	"go.dw1.io/x/crypto/uov/internal/uovtest" //nolint:depguard // depguard has no allowlist without a config
 )
 
-// TestColumns checks the chunks that the SIMD kernels are called for, with
-// the vectors of neon and of avx2, whatever the length of the row. They cover
-// it, and stay inside it. A chunk that isn't the last one has whole vectors,
-// and every chunk has its last vector at or after its start: a vector that
-// reached back into the chunk before would add to its bytes a second time. A
-// row of two vectors or more never gets a chunk of one, which neon has no
+// TestColumns checks the chunks that the SIMD kernels are called for, with the
+// vectors of neon, of avx2 and of avx512, whatever the length of the row. They
+// cover it, and stay inside it. A chunk that isn't the last one has whole
+// vectors, and every chunk has its last vector at or after its start: a vector
+// that reached back into the chunk before would add to its bytes a second time.
+// A row of two vectors or more never gets a chunk of one, which neon has no
 // kernel for.
 func TestColumns(t *testing.T) {
 	t.Parallel()
 
-	for _, width := range []int{16, 32} {
+	for _, width := range []int{16, 32, 64} {
 		for rowLen := width; rowLen <= 40*width+1; rowLen++ {
 			for pos := 0; pos < rowLen; {
 				pos = checkChunk(t, rowLen, pos, width)

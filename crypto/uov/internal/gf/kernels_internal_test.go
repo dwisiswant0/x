@@ -85,6 +85,7 @@ var rowLens = []int{
 	2048, 2025, 5184, 9216, // o*mb, the rows of S
 	33, 47, 63, 64, 65, 95, 97, 127, 128, 129, 193, 259, // around 16 and 32
 	112, 192, 224, // 7 neon vectors, 6 and 7 avx2 vectors: the edge of a call of one chunk, and the split into 4 and 3
+	384, 385, 448, 449, // 6, 7 and 8 zmm vectors: the same edge and split
 }
 
 // kernelShapes returns the shapes that TestKernelShapes runs at one row

@@ -35,6 +35,37 @@ func TestGFNI(t *testing.T) {
 	}
 }
 
+func TestAVX512(t *testing.T) {
+	t.Parallel()
+
+	set := AVX512()
+
+	if got, want := set.ISAs(), []string{"AVX", "AVX2", "AVX512BW", "AVX512F", "GFNI"}; !slices.Equal(got, want) {
+		t.Errorf("AVX512().ISAs() = %v, want %v", got, want)
+	}
+
+	want := xcpu.X86.HasAVX2 && hasGFNI && xcpu.X86.HasAVX512F && xcpu.X86.HasAVX512BW
+	if got := set.Usable(); got != want {
+		t.Errorf("AVX512().Usable() = %t, want %t", got, want)
+	}
+
+	// The predicate reads exactly these flags, and not AVX512VL or AVX512DQ,
+	// which the kernels don't use. A CPU without AVX-512 gives the same value
+	// for a predicate that leaves a feature out, so compare the flags that the
+	// features read.
+	flags := []*bool{&xcpu.X86.HasAVX2, &hasGFNI, &xcpu.X86.HasAVX512F, &xcpu.X86.HasAVX512BW}
+
+	if len(set.features) != len(flags) {
+		t.Fatalf("AVX512() has %d features, want %d", len(set.features), len(flags))
+	}
+
+	for i, f := range set.features {
+		if f.has != flags[i] {
+			t.Errorf("feature %s reads another flag than the one that the tier needs", f.isa)
+		}
+	}
+}
+
 // TestISAsCopy checks that ISAs returns a new slice on every call, and sorts
 // and de-duplicates the names.
 func TestISAsCopy(t *testing.T) {

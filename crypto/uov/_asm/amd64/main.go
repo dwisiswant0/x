@@ -16,6 +16,7 @@ package main
 
 //go:generate go run . -unit gf -out ../../internal/gf/avx2_amd64.s
 //go:generate go run . -unit gfni -out ../../internal/gf/gfni_amd64.s
+//go:generate go run . -unit avx512 -out ../../internal/gf/avx512_amd64.s
 
 import (
 	"flag"
@@ -47,8 +48,9 @@ type unit struct {
 //
 //nolint:gochecknoglobals // a read-only registry, as the tier tables are
 var units = map[string]unit{
-	"gf":   {pkg: "gf", path: "internal/gf/avx2_amd64.s", isas: cpu.AVX2().ISAs(), gen: genAVX2},
-	"gfni": {pkg: "gf", path: "internal/gf/gfni_amd64.s", isas: cpu.GFNI().ISAs(), gen: genGFNI},
+	"gf":     {pkg: "gf", path: "internal/gf/avx2_amd64.s", isas: cpu.AVX2().ISAs(), gen: genAVX2},
+	"gfni":   {pkg: "gf", path: "internal/gf/gfni_amd64.s", isas: cpu.GFNI().ISAs(), gen: genGFNI},
+	"avx512": {pkg: "gf", path: "internal/gf/avx512_amd64.s", isas: cpu.AVX512().ISAs(), gen: genAVX512},
 }
 
 func main() {

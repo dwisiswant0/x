@@ -94,16 +94,64 @@ func TestPostProcessRegisters(t *testing.T) {
 	runPostCases(t, tests)
 }
 
+// TestPostProcessAVX512 covers the registers of a unit with AVX512F, which has
+// no AVX512VL: zmm is allowed, and the registers that need more are not.
+func TestPostProcessAVX512(t *testing.T) {
+	t.Parallel()
+
+	const (
+		clean = "TEXT ·f(SB), NOSPLIT, $0-8\n\tVPXORQ Z0, Z1, Z31\n\tVZEROUPPER\n\tRET\n"
+		dirty = "TEXT ·f(SB), NOSPLIT, $0-8\n\tVMOVDQU64 Z0, (AX)\n\tRET\n"
+	)
+
+	tests := []postCase{
+		accepts("zmm 0 to 31", clean, clean),
+		accepts("a zmm register in a memory form", "\tVMOVDQU64 (AX), Z15\n", "\tVMOVDQU64 (AX), Z15\n"),
+		accepts("ymm up to 15", "\tVGF2P8MULB Y15, Y0, Y14\n", "\tVGF2P8MULB Y15, Y0, Y14\n"),
+		rejects("return of zmm code without VZEROUPPER", dirty, errDirtyUpper),
+		rejects("return of zmm code after another instruction",
+			"TEXT ·f(SB), NOSPLIT, $0-8\n\tVPXORQ Z0, Z1, Z2\n\tVZEROUPPER\n\tMOVQ AX, BX\n\tRET\n", errDirtyUpper),
+		rejects("ymm 16 without AVX512VL", "\tVPXOR Y16, Y0, Y1\n", errEVEX),
+		rejects("xmm 31 without AVX512VL", "\tVPXOR X0, X1, X31\n", errEVEX),
+		rejects("opmask 1", "\tKMOVW K1, K2\n", errEVEX),
+		rejects("opmask 0 as a write mask", "\tVMOVDQU64 Z1, K0, (AX)\n", errEVEX),
+		rejects("opmask after a label", "top:\tKMOVQ K7, AX\n", errEVEX),
+	}
+
+	runPostCasesWith(t, cpu.AVX512().ISAs(), tests)
+}
+
+// TestPostProcessVL checks that an allowlist with AVX512VL covers the extra
+// registers of ymm and xmm, and still refuses an opmask.
+func TestPostProcessVL(t *testing.T) {
+	t.Parallel()
+
+	isas := append(cpu.AVX512().ISAs(), "AVX512VL")
+	tests := []postCase{
+		accepts("ymm 16", "\tVPXOR Y16, Y0, Y1\n", "\tVPXOR Y16, Y0, Y1\n"),
+		rejects("opmask", "\tKMOVW K1, K2\n", errEVEX),
+	}
+
+	runPostCasesWith(t, isas, tests)
+}
+
 // runPostCases runs each case through postProcess with the allowlist of the
 // avx2 tier.
 func runPostCases(t *testing.T, tests []postCase) {
+	t.Helper()
+
+	runPostCasesWith(t, cpu.AVX2().ISAs(), tests)
+}
+
+// runPostCasesWith runs each case through postProcess with the allowlist isas.
+func runPostCasesWith(t *testing.T, isas []string, tests []postCase) {
 	t.Helper()
 
 	for _, tc := range tests { //nolint:varnamelen // test code uses short names
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := postProcess(tc.src, cpu.AVX2().ISAs())
+			got, err := postProcess(tc.src, isas)
 
 			switch {
 			case tc.err != nil:
@@ -127,8 +175,9 @@ func TestUnitsUseTheirTiersPredicate(t *testing.T) {
 	t.Parallel()
 
 	owner := map[string]cpu.Set{
-		"internal/gf/avx2_amd64.s": cpu.AVX2(),
-		"internal/gf/gfni_amd64.s": cpu.GFNI(),
+		"internal/gf/avx2_amd64.s":   cpu.AVX2(),
+		"internal/gf/gfni_amd64.s":   cpu.GFNI(),
+		"internal/gf/avx512_amd64.s": cpu.AVX512(),
 	}
 
 	for name, file := range units {
