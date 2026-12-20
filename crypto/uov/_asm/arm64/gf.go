@@ -1,18 +1,24 @@
 //nolint:varnamelen // a generator is made of register numbers, offsets and short operand names
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // The kernels add the product of a matrix of multipliers and a matrix of
 // vectors to the rows of C, the way rust-uov's src/gf/simd.rs does, with the
 // field-specific steps of its src/gf/neon.rs.
 //
-// A kernel handles the columns of one chunk of vectors of 16 bytes, which the
-// caller picks, and every row of C. The 16 bytes of a vector are 16 GF(256)
-// elements or 32 GF(16) elements. For a block of rows it loads the vectors of
-// the rows of B one at a time, multiplies them by the multipliers of the
-// block's rows and keeps a sum per vector per row in registers, which it
-// reduces once, after the last row of B, and adds to C.
+// A call handles the columns of one chunk of vectors of 16 bytes, which the
+// caller picks, and every row of C. Each field has one function for chunks of
+// any size: it takes the number of vectors, 2 to 6, and jumps to the code of
+// the kernel of that many, so that Go calls it directly, not through a func
+// value and its ABI wrapper. The 16 bytes of a vector are 16 GF(256) elements or 32 GF(16)
+// elements. For a block of rows a kernel loads the vectors of the rows of B
+// one at a time, multiplies them by the multipliers of the block's rows and
+// keeps a sum per vector per row in registers, which it reduces once, after
+// the last row of B, and adds to C.
 //
 // GF(16) multiplies by a table lookup. A multiplier is a 16-byte table of a·0
 // to a·15, TBL looks up the low and the high nibbles of a vector, and the sum
@@ -36,27 +42,29 @@ const (
 	constReg   = 31 // the register of the constant of the field, V31; V0 to V30 are free
 	gf16Mask   = 0x0f
 	gf256Poly  = 0x1b // x^8 + x^4 + x^3 + x + 1 without x^8
-	field16    = 16   // the sizes of the fields in bits, which the kernel names carry
+	field16    = 16   // the sizes of the fields in bits, which the function names carry
 	field256   = 256
 	firstRowA  = 12 // R12 to R15 walk the multipliers of the rows of a block
 	vecsInTurn = 2  // the registers that a block of one row takes turns in for its vectors
 )
 
-// The scalar registers of a kernel.
+// The scalar registers of a kernel. R11 holds the number of vectors until the
+// kernel's first block starts, and the rows of B left from then on.
 const (
-	rA      = "R0"  // a, the multipliers of the first row of the block
-	rStride = "R1"  // the stride of A in bytes
-	rB      = "R2"  // b, the first vector of the first row of B
-	rRowLen = "R3"  // the length of a row of B and C in bytes
-	rInner  = "R4"  // the number of rows of B
-	rC      = "R5"  // c, the first vector of the first row of C of the block
-	rRows   = "R6"  // the rows of C left
-	rLast   = "R7"  // the offset of the last vector from the first
-	rCLast  = "R8"  // the last vector of the first row of C of the block
-	rBFirst = "R9"  // the first vector of the row of B
-	rBLast  = "R10" // the last vector of the row of B
-	rCount  = "R11" // the rows of B left
-	rBlockA = "R19" // the stride of A in bytes times the rows of a block
+	rA      = "R0"   // a, the multipliers of the first row of the block
+	rStride = "R1"   // the stride of A in bytes
+	rB      = "R2"   // b, the first vector of the first row of B
+	rRowLen = "R3"   // the length of a row of B and C in bytes
+	rInner  = "R4"   // the number of rows of B
+	rC      = "R5"   // c, the first vector of the first row of C of the block
+	rRows   = "R6"   // the rows of C left
+	rLast   = "R7"   // the offset of the last vector from the first
+	rCLast  = "R8"   // the last vector of the first row of C of the block
+	rBFirst = "R9"   // the first vector of the row of B
+	rBLast  = "R10"  // the last vector of the row of B
+	rCount  = "R11"  // the rows of B left
+	rVecs   = rCount // the number of vectors, until a block starts
+	rBlockA = "R19"  // the stride of A in bytes times the rows of a block
 )
 
 // shape is the tiling of one kernel, as tuned in rust-uov's simd.rs.
@@ -77,16 +85,54 @@ var shapes = []shape{{2, 4, 2}, {3, 3, 2}, {4, 1, 1}, {5, 1, 1}, {6, 1, 1}}
 // genGF writes the kernels of internal/gf.
 func genGF(e *emitter) {
 	for _, bits := range []int{field16, field256} {
-		for _, s := range shapes {
-			g := &gen{shape: s, e: e, gf16: bits == field16, next: 0}
-			g.kernel()
-		}
+		genField(e, bits)
 	}
 
 	genPrepare16(e)
 }
 
-// gen writes one kernel.
+// genField writes the function of one field, which jumps to the code of the
+// kernel of as many vectors as its first argument says. The kernel of the most
+// vectors comes right after the jumps, as the one that none of them picks.
+func genField(e *emitter, bits int) {
+	f := e.text(fmt.Sprintf("mulAdd%dCols", bits),
+		"vectors", "a", "stride", "b", "inner", "c", "rows", "rowLen", "last")
+
+	for _, arg := range []struct{ name, reg string }{
+		{"vectors", rVecs}, {"a", rA}, {"stride", rStride}, {"b", rB}, {"inner", rInner},
+		{"c", rC}, {"rows", rRows}, {"rowLen", rRowLen}, {"last", rLast},
+	} {
+		e.load(f, arg.name, arg.reg)
+	}
+
+	if bits == field16 {
+		e.opf("VMOVI $%#x, V%d.B16", gf16Mask, constReg)
+	} else {
+		e.opf("VMOVI $%#x, V%d.B16", gf256Poly, constReg)
+	}
+
+	// The caller keeps the number of vectors in the range of the shapes, as
+	// [columns] does for a row of minRowLen bytes or more.
+	entries := make([]string, len(shapes))
+
+	for i, s := range shapes[:len(shapes)-1] {
+		entries[i] = e.fresh(fmt.Sprintf("vectors%d_", s.vectors))
+
+		e.opf("CMP $%d, %s", s.vectors, rVecs)
+		e.b("EQ", entries[i], "the number of vectors is public")
+	}
+
+	for i, s := range slices.Backward(shapes) {
+		if i < len(shapes)-1 {
+			e.label(entries[i])
+		}
+
+		g := &gen{shape: s, e: e, gf16: bits == field16, next: 0}
+		g.kernel()
+	}
+}
+
+// gen writes the code of one kernel.
 type gen struct {
 	shape
 
@@ -95,33 +141,12 @@ type gen struct {
 	next int // the first vector register that no block has taken
 }
 
-// kernel writes the function: the blocks of g.rows rows, then the single rows
-// that remain.
+// kernel writes the code of one kernel: the blocks of g.rows rows, then the
+// single rows that remain.
 func (g *gen) kernel() {
 	e := g.e
-	bits := field256
-
-	if g.gf16 {
-		bits = field16
-	}
-
-	f := e.text(fmt.Sprintf("mulAdd%dx%d", bits, g.vectors),
-		"a", "stride", "b", "rowLen", "inner", "c", "rows", "lastOff")
-
-	for _, arg := range []struct{ name, reg string }{
-		{"a", rA}, {"stride", rStride}, {"b", rB}, {"rowLen", rRowLen}, {"inner", rInner},
-		{"c", rC}, {"rows", rRows}, {"lastOff", rLast},
-	} {
-		e.load(f, arg.name, arg.reg)
-	}
 
 	e.opf("ADD %s, %s, %s", rLast, rC, rCLast)
-
-	if g.gf16 {
-		e.opf("VMOVI $%#x, V%d.B16", gf16Mask, constReg)
-	} else {
-		e.opf("VMOVI $%#x, V%d.B16", gf256Poly, constReg)
-	}
 
 	blockA := rStride
 	if g.rows > 1 {
