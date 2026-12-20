@@ -1,0 +1,5 @@
+# Check out every file with the bytes it was committed with, as the Go
+# repository does (golang.org/issue/9281). Git for Windows converts LF to
+# CRLF by default, and tests compare some files byte for byte: the generated
+# .s files.
+* -text

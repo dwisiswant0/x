@@ -1,0 +1,11 @@
+[package]
+name = "uov-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# The commit that NOTICE names.
+uov-signatures = { git = "https://github.com/jedisct1/rust-uov", rev = "6ac149a6c2fe619b8b3a0fc7845dda4ea78a5888" }
+# The version that rust-uov's own benchmark uses.
+rand = "0.10.5"
