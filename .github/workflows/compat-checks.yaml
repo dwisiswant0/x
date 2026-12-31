@@ -40,7 +40,7 @@ jobs:
             echo "::endgroup::"
           done
           exit "$status"
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         if: ${{ steps.changes.outputs.modules != '' }}
         with:
           version: "latest"

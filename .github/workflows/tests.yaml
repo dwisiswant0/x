@@ -102,7 +102,7 @@ jobs:
       - run: |
           echo "Running golangci-lint on module: ${{ matrix.module }}"
           echo "${{ needs.changes.outputs.modules }}"
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version: "latest"
           working-directory: ${{ matrix.module }}
